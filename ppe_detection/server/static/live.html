@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPE Live</title>
+<link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><b>PPE Detection</b><a href="/">Recorded video</a><a href="/webcam">Webcam</a><a class="on" href="/live">Camera stream</a></header>
+<main>
+  <div class="card row">
+    <button id="start">Start</button><button id="stop" class="secondary">Stop</button>
+    <span id="status" class="muted">Stopped</span>
+  </div>
+  <div class="live">
+    <div><img id="feed" class="feed" alt="Live annotated feed"></div>
+    <div class="card alerts"><h3 style="margin-top:0">Violations</h3><div id="alerts" class="muted">None yet.</div></div>
+  </div>
+  <p class="muted">The camera source comes from the server's config or the PPE_LIVE_SOURCE environment variable.</p>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const label = {helmet:"helmet", vest:"safety vest", gloves:"gloves", goggles:"goggles", mask:"mask", harness:"harness", boots:"safety boots", ear_protection:"ear protection"};
+let streaming = false;
+function attach() { $("#feed").src = "/api/live/stream?t=" + Date.now(); streaming = true; }
+$("#start").onclick = async () => { $("#status").textContent = "Starting (loading model)..."; await fetch("/api/live/start", {method:"POST"}); attach(); };
+$("#stop").onclick = async () => { await fetch("/api/live/stop", {method:"POST"}); streaming = false; };
+async function poll() {
+  try {
+    const s = await (await fetch("/api/live/status")).json();
+    let t = `${esc(s.state)}`;
+    if (s.camera) t += ` · ${esc(s.camera)} (${esc(s.source)})`;
+    if (s.analysis_fps) t += ` · ${s.analysis_fps} fps on ${esc(s.device)}`;
+    if (s.checking && s.checking.length) t += ` · checking ${s.checking.map(i => label[i] || i).join(", ")}`;
+    if (s.error) t += ` · <span class="bad">${esc(s.error)}</span>`;
+    $("#status").innerHTML = t;
+    if (s.state === "running" && !streaming) attach();
+    {
+      const ev = await (await fetch("/api/live/events")).json();
+      $("#alerts").innerHTML = ev.length ? ev.map(e => `<div class="alert">
+        ${e.evidence_crop ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}" target="_blank"><img src="/outputs/${encodeURI(e.evidence_crop)}" alt=""></a>` : "<span></span>"}
+        <div><b>${esc(e.id)}</b> · worker T-${e.track_id}<br><span class="bad">No ${e.items.map(i => esc(label[i] || i)).join(", no ")}</span><br>
+        <span class="muted">${esc((e.wall_start || "").replace("T", " "))}${e.closed ? ` · ${e.duration_s} s` : " · ongoing"}</span></div></div>`).join("") : "None yet.";
+    }
+  } catch (e) {}
+  setTimeout(poll, 2000);
+}
+poll();
+</script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPE Detection</title>
+<link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><b>PPE Detection</b><a class="on" href="/">Recorded video</a><a href="/webcam">Webcam</a><a href="/live">Camera stream</a></header>
+<main>
+  <div class="card">
+    <h2 style="margin-top:0">Analyse a recorded video</h2>
+    <form id="f" class="row">
+      <input type="file" name="file" accept="video/*" required>
+      <label class="muted">Recording started (optional) <input type="datetime-local" name="start_time" step="1"></label>
+      <button>Upload and analyse</button>
+      <span id="msg" class="muted"></span>
+    </form>
+    <p class="muted">You get an HTML and PDF report listing each violation with a full-frame photo and a close-up.</p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Jobs</h3>
+    <table><thead><tr><th>File</th><th>Status</th><th>Violations</th><th>People</th><th>Report</th></tr></thead>
+    <tbody id="jobs"><tr><td colspan="5" class="muted">No videos yet.</td></tr></tbody></table>
+  </div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+$("#f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  if (!fd.get("start_time")) fd.delete("start_time");
+  $("#msg").textContent = "Uploading...";
+  const r = await fetch("/api/jobs", {method: "POST", body: fd});
+  const j = await r.json();
+  $("#msg").textContent = r.ok ? "Queued." : (j.detail || "Upload failed");
+  if (r.ok) e.target.reset();
+  load();
+});
+async function load() {
+  const jobs = await (await fetch("/api/jobs")).json();
+  if (!jobs.length) return;
+  $("#jobs").innerHTML = jobs.map(j => {
+    const s = j.summary || {};
+    const status = j.status === "running" || j.status === "queued"
+      ? `<div class="bar"><i style="width:${Math.round((j.progress||0)*100)}%"></i></div>`
+      : (j.status === "failed" ? `<span class="bad">failed: ${esc(j.error)}</span>` : "done");
+    const links = j.status === "done"
+      ? `<a href="${j.report_html}" target="_blank">Open report</a> · <a href="${j.report_pdf}" target="_blank">PDF</a>${j.annotated_video ? ` · <a href="${j.annotated_video}" target="_blank">Video</a>` : ""} · <a href="${j.report_json}" target="_blank">JSON</a>` : "";
+    return `<tr><td>${esc(j.filename)}</td><td>${status}</td>
+      <td class="${s.violations_total ? "bad" : ""}">${s.violations_total ?? ""}</td><td>${s.people_tracked ?? ""}</td><td>${links}</td></tr>`;
+  }).join("");
+  if (jobs.some(j => j.status === "running" || j.status === "queued")) setTimeout(load, 1500);
+}
+load();
+</script>
+</body>
+</html>

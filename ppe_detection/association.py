@@ -1,0 +1,151 @@
+"""Match PPE boxes to person boxes and decide, per person, which required items are worn."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .classes import ITEM_REGIONS, NEGATIVE, PERSON, POSITIVE, ClassMap
+from .config import PPEConfig
+
+OK = "ok"
+MISSING = "missing"
+UNKNOWN = "unknown"  # neither the item nor its "NO-" class was seen
+TOO_SMALL = "too_small"
+
+
+@dataclass
+class ItemObs:
+    status: str
+    pos_conf: float = 0.0
+    neg_conf: float = 0.0
+
+
+@dataclass
+class PersonObs:
+    box: np.ndarray  # xyxy
+    conf: float
+    synthetic: bool = False  # built around an orphan "NO-..." box
+    items: dict[str, ItemObs] = field(default_factory=dict)
+    judged: bool = True  # False if too small to judge
+
+    def missing(self, absent_counts: bool) -> list[str]:
+        # A synthetic person's body is only guessed, so only an explicit "NO-..." box counts.
+        bad = {MISSING, UNKNOWN} if absent_counts and not self.synthetic else {MISSING}
+        return [k for k, v in self.items.items() if v.status in bad]
+
+    @property
+    def height(self) -> float:
+        return float(self.box[3] - self.box[1])
+
+
+def _expand_to_person(box: np.ndarray, item: str, frame_shape: tuple[int, int]) -> np.ndarray:
+    """Guess a person box around a lone PPE box (e.g. a "NO-Hardhat" head with no person found)."""
+    x1, y1, x2, y2 = box.astype(float)
+    w, h = x2 - x1, y2 - y1
+    cx = (x1 + x2) / 2
+    lo, hi = ITEM_REGIONS.get(item, (0.0, 1.0))
+    centre = (lo + hi) / 2
+    if item in ("helmet", "goggles", "mask", "ear_protection"):
+        pw, ph = w * 2.0, h * 6.0
+    elif item in ("vest", "harness"):
+        pw, ph = w * 1.3, h * 2.0
+    else:
+        pw, ph = w * 2.0, h * 3.0
+    cy = (y1 + y2) / 2
+    top = cy - centre * ph
+    H, W = frame_shape
+    return np.array(
+        [max(0, cx - pw / 2), max(0, top), min(W - 1, cx + pw / 2), min(H - 1, top + ph)],
+        dtype=float,
+    )
+
+
+def _fits(person: np.ndarray, ppe: np.ndarray, item: str) -> float:
+    """Score how well a PPE box sits on a person (0 = not at all)."""
+    px1, py1, px2, py2 = person
+    pw, ph = px2 - px1, py2 - py1
+    if pw <= 0 or ph <= 0:
+        return 0.0
+    cx, cy = (ppe[0] + ppe[2]) / 2, (ppe[1] + ppe[3]) / 2
+    margin = 0.15 * pw
+    if not (px1 - margin <= cx <= px2 + margin):
+        return 0.0
+    rel_y = (cy - py1) / ph
+    lo, hi = ITEM_REGIONS.get(item, (0.0, 1.0))
+    if not (lo <= rel_y <= hi):
+        return 0.0
+    ix1, iy1 = max(px1, ppe[0]), max(py1, ppe[1])
+    ix2, iy2 = min(px2, ppe[2]), min(py2, ppe[3])
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    area = max(1e-6, (ppe[2] - ppe[0]) * (ppe[3] - ppe[1]))
+    # Prefer the person the box overlaps most; break ties toward the tighter (smaller) person box.
+    return inter / area + 1e-3 / (1.0 + pw * ph / 1e4)
+
+
+def associate(
+    xyxy: np.ndarray,
+    conf: np.ndarray,
+    class_id: np.ndarray,
+    class_map: ClassMap,
+    cfg: PPEConfig,
+    required: list[str],
+    frame_shape: tuple[int, int],
+) -> list[PersonObs]:
+    """Group raw detections into people and judge each required item for each person."""
+    th = cfg.thresholds
+    persons: list[PersonObs] = []
+    ppe: list[tuple[np.ndarray, float, str, str]] = []  # box, conf, role, item
+
+    for box, c, cid in zip(xyxy, conf, class_id):
+        role = class_map.roles.get(int(cid))
+        if role is None:
+            continue
+        if role.role == PERSON:
+            if c >= th.person:
+                persons.append(PersonObs(box=np.asarray(box, float), conf=float(c)))
+        elif role.role == POSITIVE and c >= th.positive:
+            ppe.append((np.asarray(box, float), float(c), POSITIVE, role.item))
+        elif role.role == NEGATIVE and c >= th.negative:
+            ppe.append((np.asarray(box, float), float(c), NEGATIVE, role.item))
+
+    # Assign each PPE box to the one person it fits best.
+    assigned: list[list[tuple[float, str, str]]] = [[] for _ in persons]
+    orphans: list[tuple[np.ndarray, float, str, str]] = []
+    for box, c, kind, item in ppe:
+        scores = [_fits(p.box, box, item) for p in persons]
+        best = int(np.argmax(scores)) if scores else -1
+        if best >= 0 and scores[best] > 0:
+            assigned[best].append((c, kind, item))
+        elif kind == NEGATIVE:
+            orphans.append((box, c, kind, item))
+
+    if cfg.orphan_negatives_as_people:
+        for box, c, kind, item in orphans:
+            # Several orphan boxes from one person (no helmet + no vest) share one synthetic person.
+            for i, p in enumerate(persons):
+                if p.synthetic and _fits(p.box, box, item) > 0:
+                    assigned[i].append((c, kind, item))
+                    break
+            else:
+                persons.append(
+                    PersonObs(box=_expand_to_person(box, item, frame_shape), conf=c, synthetic=True)
+                )
+                assigned.append([(c, kind, item)])
+
+    for p, hits in zip(persons, assigned):
+        p.judged = p.height >= cfg.min_person_height
+        for item in required:
+            pos = max((c for c, k, i in hits if i == item and k == POSITIVE), default=0.0)
+            neg = max((c for c, k, i in hits if i == item and k == NEGATIVE), default=0.0)
+            if not p.judged:
+                status = TOO_SMALL
+            elif neg > 0 and neg >= pos:
+                status = MISSING
+            elif pos > 0:
+                status = OK
+            else:
+                status = UNKNOWN
+            p.items[item] = ItemObs(status=status, pos_conf=pos, neg_conf=neg)
+    return persons
