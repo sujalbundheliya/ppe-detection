@@ -1,0 +1,15 @@
+# Runtime dependencies (versions tested together on Python 3.11-3.13).
+# CPU-only machines: install torch first from the PyTorch CPU index to save ~2 GB:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+ultralytics==8.4.222
+trackers==2.7.1
+supervision==0.32.3
+opencv-python>=4.10
+numpy>=1.26
+fastapi==0.165.0
+uvicorn==0.55.0
+python-multipart==0.0.34
+Jinja2==3.1.6
+PyYAML==6.0.4
+reportlab==5.1.2
+av==19.0.2

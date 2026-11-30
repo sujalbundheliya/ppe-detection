@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPE Webcam</title>
+<link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><b>PPE Detection</b><a href="/">Recorded video</a><a class="on" href="/webcam">Webcam</a><a href="/live">Camera stream</a></header>
+<main>
+  <div class="card row">
+    <button id="start">Start webcam</button><button id="stop" class="secondary">Stop</button>
+    <span id="status" class="muted">Uses this computer's camera. Your browser will ask for permission.</span>
+  </div>
+  <div class="live">
+    <div><img id="out" class="feed" alt="Annotated webcam"><video id="cam" playsinline muted hidden></video></div>
+    <div class="card alerts"><h3 style="margin-top:0">Violations</h3><div id="alerts" class="muted">None yet. Step in front of the camera without a helmet for a few seconds.</div></div>
+  </div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const label = {helmet:"helmet", vest:"safety vest", gloves:"gloves", goggles:"goggles", mask:"mask", harness:"harness", boots:"safety boots", ear_protection:"ear protection"};
+const sid = Math.random().toString(36).slice(2, 14);
+let stream = null, running = false, frames = 0, t0 = 0;
+const canvas = document.createElement("canvas");
+$("#start").onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+  } catch (e) { $("#status").textContent = "Camera not available: " + e.message; return; }
+  $("#cam").srcObject = stream; await $("#cam").play();
+  running = true; frames = 0; t0 = performance.now(); loop(); events();
+};
+$("#stop").onclick = () => { running = false; if (stream) stream.getTracks().forEach(t => t.stop()); $("#status").textContent = "Stopped"; };
+async function loop() {
+  while (running) {
+    const v = $("#cam");
+    canvas.width = v.videoWidth; canvas.height = v.videoHeight;
+    canvas.getContext("2d").drawImage(v, 0, 0);
+    const blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.8));
+    try {
+      const r = await fetch("/api/webcam/frame?sid=" + sid, {method: "POST", body: blob, headers: {"Content-Type": "image/jpeg"}});
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        const old = $("#out").src; $("#out").src = url; if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        frames++;
+        $("#status").textContent = `Running · ${(frames / ((performance.now() - t0) / 1000)).toFixed(1)} frames/s analysed`;
+      } else { $("#status").textContent = "Server error " + r.status; await new Promise(r => setTimeout(r, 1000)); }
+    } catch (e) { await new Promise(r => setTimeout(r, 1000)); }
+  }
+}
+async function events() {
+  if (!running) return;
+  try {
+    const ev = await (await fetch("/api/webcam/events?sid=" + sid)).json();
+    if (ev.length) $("#alerts").innerHTML = ev.map(e => `<div class="alert">
+      ${e.evidence_crop ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}" target="_blank"><img src="/outputs/${encodeURI(e.evidence_crop)}" alt=""></a>` : "<span></span>"}
+      <div><b>${esc(e.id)}</b><br><span class="bad">No ${e.items.map(i => esc(label[i] || i)).join(", no ")}</span><br>
+      <span class="muted">${esc((e.wall_start || "").replace("T", " "))}${e.closed ? ` · ${e.duration_s} s` : " · ongoing"}</span></div></div>`).join("");
+  } catch (e) {}
+  setTimeout(events, 1500);
+}
+</script>
+</body>
+</html>

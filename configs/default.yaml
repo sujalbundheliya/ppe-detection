@@ -1,0 +1,66 @@
+# Default settings. Copy this file, edit it, and pass it with --config (or PPE_CONFIG).
+# Environment variables override a few keys; see README "Configuration".
+
+model:
+  # A file path, or one of the aliases from `python -m ppe_detection weights list`:
+  #   voxdroid-yolo26s  (default: helmet, vest, mask, person; fastest on CPU)
+  #   voxdroid-yolov8s  (same classes, older architecture)
+  #   safetyvision-v2   (13 classes incl. gloves, goggles, harness; 896 px, slower; untested here)
+  # "auto" uses the first of these that is already downloaded, in that order.
+  weights: auto
+  imgsz: null        # null = the model's own default (640; 896 for safetyvision-v2)
+  device: auto       # auto | cpu | cuda | cuda:0 | mps
+  conf: 0.25         # raw detector floor; the per-role thresholds below decide what counts
+  iou: 0.5
+
+ppe:
+  # Items every tracked person must wear. Choose from:
+  # helmet, vest, gloves, goggles, mask, harness, boots, ear_protection.
+  # Items the loaded model can't detect are skipped with a warning.
+  required: [helmet, vest]
+  thresholds:
+    person: 0.35     # minimum confidence for a person box
+    positive: 0.35   # e.g. "Hardhat" counts as worn at or above this
+    negative: 0.40   # e.g. "NO-Hardhat" counts as missing at or above this
+  # When neither the item nor its "NO-" class is seen on a person, treat it as missing.
+  absent_counts_as_missing: true
+  min_person_height: 60          # pixels; smaller people are drawn but not judged
+  # A "NO-Hardhat"-style box with no person around it gets a person box built around it,
+  # so close-up shots where the person detector misses still produce violations.
+  orphan_negatives_as_people: true
+
+violations:
+  min_duration_s: 2.0    # an item must be missing this long before it counts
+  gap_tolerance_s: 1.0   # missed detections shorter than this don't reset the clock
+  clear_after_s: 3.0     # violation ends after the person is compliant this long
+  cooldown_s: 30.0       # same person can't raise a new violation within this time
+  lost_after_s: 3.0      # a person not seen for this long is closed out
+
+tracking:
+  activation_threshold: 0.35
+  high_conf_threshold: 0.5
+  lost_buffer_s: 2.0
+
+evidence:
+  crop_padding: 0.25     # extra margin around the person crop, as a share of box size
+  jpeg_quality: 90
+
+video:
+  sample_fps: 5          # frames analysed per second of video
+  save_annotated_video: true   # H.264 MP4 with boxes drawn, playable in the browser
+
+live:
+  # Webcam index ("0"), a video file path, or an RTSP/HTTP URL.
+  # Put camera passwords in the PPE_LIVE_SOURCE environment variable, never in this file.
+  source: "0"
+  camera_name: "Camera 1"
+  sample_fps: 5
+  autostart: false       # start the live monitor when the server starts
+  loop_file: true        # replay a video file source when it ends
+  webhook_url: null      # optional: POST each new violation as JSON (or PPE_WEBHOOK_URL)
+
+output_dir: outputs
+
+server:
+  host: 127.0.0.1
+  port: 8000

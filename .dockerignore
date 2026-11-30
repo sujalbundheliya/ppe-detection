@@ -1,0 +1,13 @@
+.git
+models
+outputs
+data
+.venv
+venv
+**/__pycache__
+.pytest_cache
+.env
+*.mp4
+*.avi
+*.mov
+*.mkv

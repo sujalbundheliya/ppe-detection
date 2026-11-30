@@ -1,0 +1,140 @@
+"""Settings: built-in defaults, merged with an optional YAML file and a few environment variables."""
+
+from __future__ import annotations
+
+import copy
+import os
+from dataclasses import dataclass, field, fields, is_dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+@dataclass
+class ModelConfig:
+    weights: str = "auto"
+    imgsz: int | None = None
+    device: str = "auto"
+    conf: float = 0.25
+    iou: float = 0.5
+
+
+@dataclass
+class Thresholds:
+    person: float = 0.35
+    positive: float = 0.35
+    negative: float = 0.40
+
+
+@dataclass
+class PPEConfig:
+    required: list[str] = field(default_factory=lambda: ["helmet", "vest"])
+    thresholds: Thresholds = field(default_factory=Thresholds)
+    absent_counts_as_missing: bool = True
+    min_person_height: int = 60
+    orphan_negatives_as_people: bool = True
+
+
+@dataclass
+class ViolationConfig:
+    min_duration_s: float = 2.0
+    gap_tolerance_s: float = 1.0
+    clear_after_s: float = 3.0
+    cooldown_s: float = 30.0
+    lost_after_s: float = 3.0
+
+
+@dataclass
+class TrackingConfig:
+    activation_threshold: float = 0.35
+    high_conf_threshold: float = 0.5
+    lost_buffer_s: float = 2.0
+
+
+@dataclass
+class EvidenceConfig:
+    crop_padding: float = 0.25
+    jpeg_quality: int = 90
+
+
+@dataclass
+class VideoConfig:
+    sample_fps: float = 5.0
+    save_annotated_video: bool = True
+
+
+@dataclass
+class LiveConfig:
+    source: str = "0"
+    camera_name: str = "Camera 1"
+    sample_fps: float = 5.0
+    autostart: bool = False
+    loop_file: bool = True
+    webhook_url: str | None = None
+
+
+@dataclass
+class ServerConfig:
+    host: str = "127.0.0.1"
+    port: int = 8000
+
+
+@dataclass
+class Config:
+    model: ModelConfig = field(default_factory=ModelConfig)
+    ppe: PPEConfig = field(default_factory=PPEConfig)
+    violations: ViolationConfig = field(default_factory=ViolationConfig)
+    tracking: TrackingConfig = field(default_factory=TrackingConfig)
+    evidence: EvidenceConfig = field(default_factory=EvidenceConfig)
+    video: VideoConfig = field(default_factory=VideoConfig)
+    live: LiveConfig = field(default_factory=LiveConfig)
+    output_dir: str = "outputs"
+    server: ServerConfig = field(default_factory=ServerConfig)
+
+    def copy(self) -> "Config":
+        return copy.deepcopy(self)
+
+
+def _apply(obj: Any, data: dict, path: str = "") -> None:
+    if not isinstance(data, dict):
+        raise ValueError(f"config section '{path or 'root'}' must be a mapping")
+    known = {f.name: f for f in fields(obj)}
+    for key, value in data.items():
+        if key not in known:
+            raise ValueError(f"unknown config key '{path}{key}'")
+        current = getattr(obj, key)
+        if is_dataclass(current):
+            _apply(current, value or {}, f"{path}{key}.")
+        else:
+            setattr(obj, key, value)
+
+
+ENV_OVERRIDES = {
+    "PPE_WEIGHTS": ("model", "weights"),
+    "PPE_DEVICE": ("model", "device"),
+    "PPE_LIVE_SOURCE": ("live", "source"),
+    "PPE_CAMERA_NAME": ("live", "camera_name"),
+    "PPE_WEBHOOK_URL": ("live", "webhook_url"),
+    "PPE_OUTPUT_DIR": (None, "output_dir"),
+}
+
+
+def load_config(path: str | os.PathLike | None = None, env: dict | None = None) -> Config:
+    """Build a Config from defaults, then the YAML file (if any), then environment variables."""
+    env = os.environ if env is None else env
+    cfg = Config()
+    path = path or env.get("PPE_CONFIG")
+    if path:
+        p = Path(path)
+        if not p.exists():
+            raise FileNotFoundError(f"config file not found: {p}")
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        _apply(cfg, data)
+    for var, (section, key) in ENV_OVERRIDES.items():
+        value = env.get(var)
+        if value:
+            setattr(getattr(cfg, section) if section else cfg, key, value)
+    cfg.live.source = str(cfg.live.source)
+    cfg.ppe.required = [str(x).strip().lower() for x in cfg.ppe.required]
+    return cfg

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPE report: {{ s.source }}</title>
+<style>
+  :root { --fg:#1d2329; --muted:#5d6670; --line:#d9dee3; --bg:#fff; --card:#f6f8fa; --red:#c62828; --green:#2e7d32; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e8ebee; --muted:#9aa4ae; --line:#333b44; --bg:#14181c; --card:#1c2227; } }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); margin: 0; padding: 24px 16px; }
+  main { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .muted { color: var(--muted); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 20px 0; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .kpi b { display: block; font-size: 1.6rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin: 16px 0; background: var(--card); }
+  .card h3 { margin: 0 0 6px; }
+  .bad { color: var(--red); font-weight: 600; }
+  .imgs { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; margin-top: 10px; }
+  .imgs img, .card img { width: 100%; border-radius: 4px; border: 1px solid var(--line); }
+  @media (max-width: 640px) { .imgs { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body><main>
+<h1>PPE violation report</h1>
+<div class="muted">{{ s.source }} · {{ s.duration }} · processed {{ s.processed_at }}{% if s.recording_start %} · recording started {{ s.recording_start }}{% endif %}</div>
+
+<div class="kpis">
+  <div class="kpi"><span class="muted">Violations</span><b class="{% if s.violations_total %}bad{% endif %}">{{ s.violations_total }}</b></div>
+  <div class="kpi"><span class="muted">People tracked</span><b>{{ s.people_tracked }}</b></div>
+  <div class="kpi"><span class="muted">People with a violation</span><b>{{ s.people_with_violation }}</b></div>
+  <div class="kpi"><span class="muted">Compliance rate</span><b>{% if s.compliance_rate is not none %}{{ (s.compliance_rate * 100) | round(0) | int }}%{% else %}n/a{% endif %}</b></div>
+</div>
+
+{% if s.annotated_video %}
+<video src="{{ s.annotated_video }}" controls muted playsinline style="width:100%;border-radius:8px;background:#000;margin-bottom:16px"></video>
+{% endif %}
+<table>
+  <tr><th>PPE checked</th><td>{{ s.ppe_checked | join(", ") }}{% if s.ppe_not_checkable %} <span class="muted">(not detectable by this model: {{ s.ppe_not_checkable | join(", ") }})</span>{% endif %}</td></tr>
+  <tr><th>Violations by item</th><td>{% for k, v in s.violations_by_item.items() %}{{ k }}: {{ v }}{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}</td></tr>
+  <tr><th>Model</th><td>{{ s.model }} at {{ s.imgsz }} px on {{ s.device }}</td></tr>
+  <tr><th>Video</th><td>{{ s.resolution }}, {{ s.source_fps }} fps; analysed {{ s.frames_analysed }} of {{ s.frames_total }} frames ({{ s.analysed_fps }} per second) in {{ s.processing_s }} s</td></tr>
+  <tr><th>Rule</th><td>An item must be missing for {{ s.settings.min_duration_s }} s to count{% if s.settings.absent_counts_as_missing %}; an item not seen at all counts as missing{% endif %}</td></tr>
+</table>
+
+{% if rows %}
+<h2>Summary</h2>
+<table>
+  <tr><th>ID</th><th>Worker</th><th>Violation</th><th>Video time</th><th>Duration</th>{% if s.recording_start %}<th>Clock time</th>{% endif %}<th>Confidence</th></tr>
+  {% for r in rows %}
+  <tr><td><a href="#{{ r.id }}">{{ r.id }}</a></td><td>T-{{ r.track_id }}</td><td class="bad">{{ r.items_label }}</td><td>{{ r.video_time }}</td><td>{{ r.duration_s }} s</td>{% if s.recording_start %}<td>{{ r.wall_start }}</td>{% endif %}<td>{{ "%.2f" | format(r.confidence) }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Evidence</h2>
+{% for r in rows %}
+<div class="card" id="{{ r.id }}">
+  <h3>{{ r.id }} · Worker T-{{ r.track_id }} · <span class="bad">{{ r.items_label }}</span></h3>
+  <div class="muted">Video time {{ r.video_time }} ({{ r.duration_s }} s){% if r.wall_start %} · {{ r.wall_start }}{% endif %} · evidence frame {{ r.evidence_frame }} at {{ r.evidence_time }} · confidence {{ "%.2f" | format(r.confidence) }}</div>
+  <div class="imgs">
+    {% if r.full_rel %}<img src="{{ r.full_rel }}" alt="{{ r.id }} full frame">{% endif %}
+    {% if r.crop_rel %}<img src="{{ r.crop_rel }}" alt="{{ r.id }} close-up">{% endif %}
+  </div>
+</div>
+{% endfor %}
+{% else %}
+<p>No violations found.</p>
+{% endif %}
+<p class="muted">Automated detection. Review each violation before acting on it. Workers are identified by track ID only.</p>
+</main></body>
+</html>

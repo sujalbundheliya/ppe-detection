@@ -1,0 +1,22 @@
+# Downloaded model weights and exports (large, licensed separately)
+models/
+*.pt
+*.onnx
+*_openvino_model/
+# Results: reports, evidence photos, annotated videos, uploads
+outputs/
+# Test media
+*.mp4
+*.avi
+*.mov
+*.mkv
+data/
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+# Local settings and secrets (camera passwords etc.)
+.env
