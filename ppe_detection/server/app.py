@@ -146,12 +146,23 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
     @app.get("/api/live/status")
     def live_status() -> dict:
         m = state["monitor"]
-        return m.status() if m else {"state": "stopped", "violations": 0}
+        if m:
+            return m.status()
+        from ..live import mask_source
+
+        return {"state": "stopped", "running": False, "violations": 0, "ongoing": 0,
+                "camera": cfg.live.camera_name, "source": mask_source(cfg.live.source)}
 
     @app.post("/api/live/start")
     def live_start(body: LiveStart | None = None) -> dict:
         m = get_monitor()
-        m.start(body.source if body and body.source else None)
+        source = body.source.strip() if body and body.source and body.source.strip() else None
+        try:
+            m.start(source)
+        except Exception as e:  # noqa: BLE001 - report it on the page instead of a bare 500
+            log.exception("live start failed")
+            m.error = m.error or str(e)
+            m.state = "error"
         return m.status()
 
     @app.post("/api/live/stop")

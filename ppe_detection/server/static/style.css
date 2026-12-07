@@ -25,3 +25,29 @@ th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: lef
 .alert img { width: 90px; border-radius: 4px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 @media (max-width: 800px) { .live { grid-template-columns: 1fr; } }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.controls .row { gap: 10px; }
+.src { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.src input { width: 230px; }
+.stats { margin-top: 8px; font-size: .92rem; min-height: 1.2em; }
+#error { margin-top: 6px; font-size: .92rem; }
+.pill { margin-left: auto; padding: 3px 12px; border-radius: 999px; font-size: .85rem; font-weight: 600; border: 1px solid transparent; }
+.pill.ok { background: #e6f4ea; color: var(--green); border-color: #b7dfc2; }
+.pill.warn { background: #fff4e0; color: #9a5b00; border-color: #f3d39b; }
+.pill.err { background: #fdecea; color: var(--red); border-color: #f5c2c0; }
+.pill.stopped { background: var(--card); color: var(--muted); border-color: var(--line); }
+.feed-wrap { position: relative; border-radius: 8px; overflow: hidden; background: #000; min-height: 320px; aspect-ratio: 16 / 9; }
+.feed-wrap img.feed { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 0; min-height: 0; }
+.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.72); color: #fff; font-size: 1.05rem; text-align: center; padding: 20px; }
+.overlay[hidden] { display: none; }
+.alerts-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.alerts-head h3 { margin: 0; }
+.alerts .alert:last-child { border-bottom: none; }
+.alert.open { border-left: 3px solid var(--red); padding-left: 8px; }
+.alert img { aspect-ratio: 3 / 4; object-fit: cover; }
+.small { font-size: .85rem; margin-top: 2px; }
+.tag { font-weight: 600; }
+.tag.live { color: var(--red); }
+.tag.done { color: var(--green); }
+.feed-wrap img.feed:not([src]) { visibility: hidden; }
+.tag { white-space: nowrap; }

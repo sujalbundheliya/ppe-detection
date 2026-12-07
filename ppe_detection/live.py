@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import threading
 import time
 import urllib.request
@@ -21,45 +22,114 @@ from .violations import ViolationEvent
 
 log = logging.getLogger(__name__)
 
+# A live camera may drop the odd frame; only treat it as gone after this many failed reads
+# in a row (about 2-3 s), instead of tearing the connection down on the first hiccup.
+MAX_READ_FAILURES = 50
+STREAM_TIMEOUT_MS = 10_000
+MAX_BACKOFF_S = 10.0
+
 
 def mask_source(source: str) -> str:
     """Hide passwords in stream URLs before they reach logs or the web page."""
     return re.sub(r"(//)[^/@]+@", r"\1***@", str(source))
 
 
-def open_capture(source: str) -> cv2.VideoCapture:
-    src: int | str = int(source) if str(source).isdigit() else str(source)
-    cap = cv2.VideoCapture(src)
-    if isinstance(src, str) and src.lower().startswith(("rtsp://", "rtsps://")):
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    return cap
-
-
 def _is_file(source: str) -> bool:
     return not str(source).isdigit() and "://" not in str(source)
 
 
+def _backends_for(source: str) -> list[int]:
+    """Capture backends to try, best first. On Windows the default (Media Foundation) is slow to
+    open webcams and drops reads; DirectShow is far more reliable, so try it first."""
+    if str(source).isdigit():
+        if sys.platform == "win32":
+            return [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY]
+        if sys.platform.startswith("linux"):
+            return [cv2.CAP_V4L2, cv2.CAP_ANY]
+        return [cv2.CAP_ANY]
+    if "://" in str(source):
+        return [cv2.CAP_FFMPEG, cv2.CAP_ANY]
+    return [cv2.CAP_ANY]
+
+
+def open_capture(source: str, backend: int = cv2.CAP_ANY) -> cv2.VideoCapture:
+    src: int | str = int(source) if str(source).isdigit() else str(source)
+    if isinstance(src, str) and "://" in src:
+        # Without timeouts a dead IP camera can block open()/read() for 30 s or more.
+        params = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, STREAM_TIMEOUT_MS, cv2.CAP_PROP_READ_TIMEOUT_MSEC, STREAM_TIMEOUT_MS]
+        try:
+            cap = cv2.VideoCapture(src, backend, params)
+        except cv2.error:
+            cap = cv2.VideoCapture(src, backend)
+    else:
+        cap = cv2.VideoCapture(src, backend)
+    if cap.isOpened():
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # keep latency low: we only want the newest frame
+    return cap
+
+
+def connect(source: str, preferred: int | None = None) -> tuple[cv2.VideoCapture | None, int | None, str]:
+    """Open the source and prove it works by reading one frame. Returns (cap, backend, error)."""
+    backends = _backends_for(source)
+    if preferred in backends:
+        backends.remove(preferred)
+        backends.insert(0, preferred)
+    errors = []
+    for be in backends:
+        try:
+            cap = open_capture(source, be)
+        except cv2.error as e:  # noqa: PERF203
+            errors.append(f"{be}: {e}")
+            continue
+        if not cap.isOpened():
+            cap.release()
+            continue
+        ok = False
+        for _ in range(10):  # some webcams return a few empty frames while warming up
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                break
+            time.sleep(0.1)
+        if ok:
+            return cap, be, ""
+        cap.release()
+        errors.append(f"backend {be} opened but gave no frames")
+    msg = f"cannot open {mask_source(source)}"
+    if str(source).isdigit():
+        msg += " (camera busy in another app or tab, or wrong index)"
+    return None, None, msg
+
+
 class LiveMonitor:
     """Reads frames on one thread and analyses the latest one on another, so a slow model
-    never builds up a backlog: it just analyses fewer frames per second."""
+    never builds up a backlog: it just analyses fewer frames per second.
+
+    Each run gets its own stop event, and start/stop are serialised by a lock, so a double
+    click or a thread that was slow to exit can never leave a second reader holding the camera."""
 
     def __init__(self, cfg: Config, detector=None, max_events: int = 200):
         self.cfg = cfg
         self.detector = detector
         self.events: deque[dict] = deque(maxlen=max_events)
         self._lock = threading.Lock()
+        self._ctl = threading.Lock()
         self._frame: np.ndarray | None = None
         self._frame_no = 0
+        self._frame_at = 0.0
         self._jpeg: bytes | None = None
         self._stop = threading.Event()
+        self._stop.set()
         self._threads: list[threading.Thread] = []
-        self.source = ""
+        self.source = str(cfg.live.source)
         self.state = "stopped"
         self.error: str | None = None
         self.analysed = 0
         self.analysis_fps = 0.0
+        self.reconnects = 0
+        self.started_at: datetime | None = None
         self.run_dir: Path | None = None
         self.pipeline: Pipeline | None = None
+        self._t0 = time.monotonic()
 
     # -- control ----------------------------------------------------------------------------
     @property
@@ -67,58 +137,101 @@ class LiveMonitor:
         return any(t.is_alive() for t in self._threads)
 
     def start(self, source: str | None = None) -> None:
-        if self.running:
-            self.stop()
-        self.source = str(source if source is not None else self.cfg.live.source)
-        if self.detector is None:
-            from .detector import Detector
+        source = str(source if source else self.cfg.live.source)
+        with self._ctl:
+            if self.running and source == self.source and not self._stop.is_set():
+                return  # already watching this source: a second click is a no-op
+            self._stop_locked()
+            self.source = source
+            self.error = None
+            self.state = "loading model"
+            try:
+                if self.detector is None:
+                    from .detector import Detector
 
-            self.detector = Detector(self.cfg.model)
-        self._stop.clear()
-        self.error = None
-        self.analysed = 0
-        self._frame = self._jpeg = None
-        self.started_at = datetime.now()
-        self.run_dir = Path(self.cfg.output_dir) / "live" / self.started_at.strftime("%Y%m%d-%H%M%S")
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        t0 = time.monotonic()
-        self._t0 = t0
-        fps = max(0.5, float(self.cfg.live.sample_fps))
-        self.pipeline = Pipeline(
-            self.cfg, self.detector, fps, self.cfg.live.camera_name, self.run_dir,
-            wall_clock=lambda t: (self.started_at + timedelta(seconds=t)).isoformat(timespec="seconds"),
-            on_open=self._on_open, on_close=self._on_close,
-        )
-        self.state = "connecting"
-        self._threads = [
-            threading.Thread(target=self._read_loop, name="ppe-reader", daemon=True),
-            threading.Thread(target=self._analyse_loop, name="ppe-analyser", daemon=True),
-        ]
-        for t in self._threads:
-            t.start()
-        log.info("Live monitor started on %s", mask_source(self.source))
+                    self.detector = Detector(self.cfg.model)
+            except Exception as e:
+                self.state, self.error = "error", f"model failed to load: {e}"
+                raise
+            stop = threading.Event()
+            self._stop = stop
+            self.analysed = 0
+            self.analysis_fps = 0.0
+            self.reconnects = 0
+            with self._lock:
+                self._frame = None
+                self._frame_no = 0
+                self._jpeg = None
+                self.events.clear()  # violation ids restart at V-0001 with each run
+            self.started_at = datetime.now()
+            started = self.started_at
+            self.run_dir = Path(self.cfg.output_dir) / "live" / started.strftime("%Y%m%d-%H%M%S")
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            self._t0 = time.monotonic()
+            fps = max(0.5, float(self.cfg.live.sample_fps))
+            self.pipeline = Pipeline(
+                self.cfg, self.detector, fps, self.cfg.live.camera_name, self.run_dir,
+                wall_clock=lambda t: (started + timedelta(seconds=t)).isoformat(timespec="seconds"),
+                on_open=self._on_open, on_close=self._on_close,
+            )
+            self.state = "connecting"
+            self._threads = [
+                threading.Thread(target=self._read_loop, args=(stop,), name="ppe-reader", daemon=True),
+                threading.Thread(target=self._analyse_loop, args=(stop, self.pipeline), name="ppe-analyser", daemon=True),
+            ]
+            for t in self._threads:
+                t.start()
+            log.info("Live monitor started on %s", mask_source(self.source))
 
     def stop(self) -> None:
+        with self._ctl:
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
+        was_running = bool(self._threads)
         self._stop.set()
         for t in self._threads:
-            t.join(timeout=5)
+            t.join(timeout=10)
+            if t.is_alive():
+                # It has its own (now set) stop event, so it exits as soon as the camera call returns.
+                log.warning("%s still busy; it will exit on its own", t.name)
         self._threads = []
         if self.pipeline is not None:
-            self.pipeline.finish(time.monotonic() - self._t0)
-        self.state = "stopped"
+            try:
+                self.pipeline.finish(time.monotonic() - self._t0)
+            except Exception:  # noqa: BLE001
+                log.exception("closing violations failed")
+            self.pipeline = None
+        with self._lock:
+            self._frame = None
+            self._jpeg = None
+        self.analysis_fps = 0.0
+        if self.state != "error":
+            self.state = "stopped"
+        if was_running:
+            log.info("Live monitor stopped")
 
     def status(self) -> dict:
+        age = time.monotonic() - self._frame_at if self._frame_at and self.state == "running" else None
+        with self._lock:
+            ongoing = sum(1 for e in self.events if not e.get("closed"))
+            total = len(self.events)
         return {
             "state": self.state,
+            "running": self.running,
             "source": mask_source(self.source),
             "camera": self.cfg.live.camera_name,
             "error": self.error,
             "frames_analysed": self.analysed,
             "analysis_fps": round(self.analysis_fps, 2),
+            "frame_age_s": None if age is None else round(age, 1),
+            "reconnects": self.reconnects,
+            "started_at": self.started_at.isoformat(timespec="seconds") if self.started_at and self.running else None,
             "model": getattr(self.detector, "name", None),
             "device": getattr(self.detector, "device", None),
             "checking": [] if self.pipeline is None else self.pipeline.required,
-            "violations": len(self.events),
+            "violations": total,
+            "ongoing": ongoing,
         }
 
     def latest_jpeg(self) -> bytes | None:
@@ -129,65 +242,96 @@ class LiveMonitor:
             return list(self.events)[-limit:][::-1]
 
     # -- threads ----------------------------------------------------------------------------
-    def _read_loop(self) -> None:
+    def _set(self, stop: threading.Event, state: str, error: str | None) -> None:
+        if not stop.is_set():  # a thread from an old run must not overwrite the new run's state
+            self.state, self.error = state, error
+
+    def _read_loop(self, stop: threading.Event) -> None:
         backoff = 1.0
         is_file = _is_file(self.source)
-        while not self._stop.is_set():
-            cap = open_capture(self.source)
-            if not cap.isOpened():
-                self.state, self.error = "reconnecting", f"cannot open {mask_source(self.source)}"
-                log.warning("%s; retrying in %.0fs", self.error, backoff)
-                if self._stop.wait(backoff):
-                    break
-                backoff = min(backoff * 2, 15.0)
-                continue
-            backoff, self.error = 1.0, None
-            self.state = "running"
-            delay = 1.0 / (cap.get(cv2.CAP_PROP_FPS) or 25.0) if is_file else 0.0
-            while not self._stop.is_set():
-                ok, frame = cap.read()
-                if not ok:
-                    break
-                with self._lock:
-                    self._frame = frame
-                    self._frame_no += 1
-                if delay:
-                    time.sleep(delay)  # play files at their real speed, like a camera
-            cap.release()
-            if is_file and not self.cfg.live.loop_file:
-                self.state = "finished"
+        source = self.source
+        backend: int | None = None
+        while not stop.is_set():
+            cap, be, err = connect(source, backend)
+            if stop.is_set():
+                if cap is not None:
+                    cap.release()
                 break
-            if not is_file and not self._stop.is_set():
-                self.state, self.error = "reconnecting", "stream ended"
-                log.warning("Stream ended; reconnecting")
+            if cap is None:
+                self._set(stop, "reconnecting", err)
+                log.warning("%s; retrying in %.0fs", err, backoff)
+                if stop.wait(backoff):
+                    break
+                backoff = min(backoff * 2, MAX_BACKOFF_S)
+                self.reconnects += 1
+                continue
+            if backend != be:
+                log.info("Opened %s with capture backend %s", mask_source(source), cap.getBackendName())
+            backend, backoff = be, 1.0
+            self._set(stop, "running", None)
+            delay = 1.0 / (cap.get(cv2.CAP_PROP_FPS) or 25.0) if is_file else 0.0
+            failures = 0
+            try:
+                while not stop.is_set():
+                    ok, frame = cap.read()
+                    if not ok or frame is None:
+                        if is_file:
+                            break
+                        failures += 1
+                        if failures >= MAX_READ_FAILURES:
+                            break
+                        time.sleep(0.05)
+                        continue
+                    failures = 0
+                    with self._lock:
+                        if stop.is_set():
+                            break
+                        self._frame = frame
+                        self._frame_no += 1
+                        self._frame_at = time.monotonic()
+                    if delay:
+                        time.sleep(delay)  # play files at their real speed, like a camera
+            finally:
+                cap.release()
+            if stop.is_set():
+                break
+            if is_file and not self.cfg.live.loop_file:
+                self._set(stop, "finished", None)
+                break
+            if not is_file:
+                self._set(stop, "reconnecting", "camera stopped sending frames; reconnecting")
+                log.warning("Stream %s stopped sending frames; reconnecting", mask_source(source))
+                self.reconnects += 1
+                stop.wait(0.5)
 
-    def _analyse_loop(self) -> None:
+    def _analyse_loop(self, stop: threading.Event, pipeline: Pipeline) -> None:
         period = 1.0 / max(0.5, float(self.cfg.live.sample_fps))
         last_no = -1
         q = [int(cv2.IMWRITE_JPEG_QUALITY), 80]
-        while not self._stop.is_set():
+        while not stop.is_set():
             started = time.monotonic()
             with self._lock:
                 frame, no = self._frame, self._frame_no
             if frame is None or no == last_no:
                 if self.state == "finished":
                     break
-                self._stop.wait(0.02)
+                stop.wait(0.02)
                 continue
             last_no = no
             t = started - self._t0
             try:
-                res = self.pipeline.process(frame, t, no, header=f"{self.cfg.live.camera_name}  {datetime.now():%H:%M:%S}")
+                res = pipeline.process(frame, t, no, header=f"{self.cfg.live.camera_name}  {datetime.now():%H:%M:%S}")
                 ok, buf = cv2.imencode(".jpg", res.annotated, q)
-                if ok:
+                if ok and not stop.is_set():
                     self._jpeg = buf.tobytes()
                 self.analysed += 1
             except Exception as e:  # noqa: BLE001 - keep the monitor alive, show the error
                 log.exception("analysis failed")
-                self.error = str(e)
+                self._set(stop, self.state, f"analysis failed: {e}")
             took = time.monotonic() - started
-            self.analysis_fps = 0.8 * self.analysis_fps + 0.2 * (1.0 / max(took, period))
-            self._stop.wait(max(0.0, period - took))
+            rate = 1.0 / max(took, period)
+            self.analysis_fps = rate if self.analysis_fps == 0 else 0.7 * self.analysis_fps + 0.3 * rate
+            stop.wait(max(0.0, period - took))
 
     # -- alerts -----------------------------------------------------------------------------
     def _record(self, ev: ViolationEvent) -> dict:

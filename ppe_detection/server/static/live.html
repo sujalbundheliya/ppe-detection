@@ -8,43 +8,144 @@
 <body>
 <header><b>PPE Detection</b><a href="/">Recorded video</a><a href="/webcam">Webcam</a><a class="on" href="/live">Camera stream</a></header>
 <main>
-  <div class="card row">
-    <button id="start">Start</button><button id="stop" class="secondary">Stop</button>
-    <span id="status" class="muted">Stopped</span>
+  <div class="card controls">
+    <div class="row">
+      <button id="start">Start</button>
+      <button id="stop" class="secondary" disabled>Stop</button>
+      <label class="src">Camera
+        <input id="source" type="text" placeholder="server default" spellcheck="false" autocomplete="off"
+               title="Webcam index (0, 1, ...) or an RTSP/HTTP URL. Leave empty for the server's PPE_LIVE_SOURCE.">
+      </label>
+      <span id="pill" class="pill stopped">Stopped</span>
+    </div>
+    <div id="stats" class="stats muted"></div>
+    <div id="error" class="bad" hidden></div>
   </div>
   <div class="live">
-    <div><img id="feed" class="feed" alt="Live annotated feed"></div>
-    <div class="card alerts"><h3 style="margin-top:0">Violations</h3><div id="alerts" class="muted">None yet.</div></div>
+    <div class="feed-wrap">
+      <img id="feed" class="feed" alt="Live annotated feed">
+      <div id="overlay" class="overlay"><span>Stopped. Press Start to watch the camera.</span></div>
+    </div>
+    <div class="card alerts">
+      <div class="alerts-head"><h3>Violations</h3><span id="counts" class="muted"></span></div>
+      <div id="alerts" class="muted">None yet.</div>
+    </div>
   </div>
-  <p class="muted">The camera source comes from the server's config or the PPE_LIVE_SOURCE environment variable.</p>
+  <p class="muted">Leave Camera empty to use the server's configured source (PPE_LIVE_SOURCE). Close the Webcam tab and other camera apps first: a webcam can only be used by one program at a time.</p>
 </main>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const label = {helmet:"helmet", vest:"safety vest", gloves:"gloves", goggles:"goggles", mask:"mask", harness:"harness", boots:"safety boots", ear_protection:"ear protection"};
-let streaming = false;
-function attach() { $("#feed").src = "/api/live/stream?t=" + Date.now(); streaming = true; }
-$("#start").onclick = async () => { $("#status").textContent = "Starting (loading model)..."; await fetch("/api/live/start", {method:"POST"}); attach(); };
-$("#stop").onclick = async () => { await fetch("/api/live/stop", {method:"POST"}); streaming = false; };
-async function poll() {
+const ACTIVE = ["loading model", "connecting", "running", "reconnecting"];
+const MSG = {
+  "stopped": "Stopped. Press Start to watch the camera.",
+  "loading model": "Loading the detection model...",
+  "connecting": "Connecting to the camera...",
+  "reconnecting": "Camera not responding. Reconnecting...",
+  "finished": "The video file ended.",
+  "error": "Could not start. See the error above.",
+};
+let busy = false, streaming = false, lastEvents = "", pollTimer = null, cur = {state: "stopped"};
+
+function attach() {
+  if (streaming) return;
+  streaming = true;
+  $("#feed").src = "/api/live/stream?t=" + Date.now();
+}
+function detach() {
+  streaming = false;
+  $("#feed").removeAttribute("src");
+}
+$("#feed").onerror = () => { streaming = false; };  // re-attached on the next poll if still running
+
+function render(s) {
+  cur = s;
+  const active = ACTIVE.includes(s.state);
+  $("#start").disabled = busy || active;
+  $("#stop").disabled = busy || !active;
+  $("#source").disabled = busy || active;
+  if (!$("#source").value && !active && s.source && document.activeElement !== $("#source")) $("#source").placeholder = `server default (${s.source})`;
+
+  const pill = $("#pill");
+  pill.className = "pill " + (s.state === "running" ? "ok" : s.state === "error" ? "err" : active ? "warn" : "stopped");
+  pill.textContent = busy && !active ? "Starting..." : s.state.charAt(0).toUpperCase() + s.state.slice(1);
+
+  const bits = [];
+  if (s.camera) bits.push(`<b>${esc(s.camera)}</b> (${esc(s.source)})`);
+  if (s.state === "running") {
+    bits.push(`${s.analysis_fps} fps on ${esc(s.device)}`);
+    bits.push(`${s.frames_analysed} frames checked`);
+  }
+  if (s.checking && s.checking.length) bits.push(`checking ${s.checking.map(i => esc(label[i] || i)).join(", ")}`);
+  if (s.reconnects) bits.push(`${s.reconnects} reconnect${s.reconnects > 1 ? "s" : ""}`);
+  $("#stats").innerHTML = bits.join(" · ");
+  $("#error").hidden = !s.error;
+  $("#error").textContent = s.error || "";
+
+  // The feed only shows real pictures while running; otherwise say what is happening.
+  const warming = s.state === "running" && !s.frames_analysed;
+  $("#overlay").hidden = s.state === "running" && !warming;
+  $("#overlay span").textContent = warming ? "Camera connected. Running the first detection..." : (MSG[s.state] || s.state);
+  if (active) attach(); else detach();
+
+  $("#counts").textContent = s.violations ? `${s.violations} total · ${s.ongoing || 0} ongoing` : "";
+}
+
+function renderEvents(ev) {
+  const key = JSON.stringify(ev);
+  if (key === lastEvents) return;  // only redraw when something changed: no flicker
+  lastEvents = key;
+  if (!ev.length) { $("#alerts").innerHTML = cur.state === "running" ? "None yet. Everyone is wearing their PPE." : "None yet."; return; }
+  $("#alerts").classList.remove("muted");
+  $("#alerts").innerHTML = ev.map(e => {
+    const v = e.closed ? "c" : "o";  // the snapshot is replaced by a better one when the violation ends
+    const img = e.evidence_crop
+      ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}?v=${v}" target="_blank" title="Open full frame"><img src="/outputs/${encodeURI(e.evidence_crop)}?v=${v}" alt="Snapshot of worker T-${esc(e.track_id)}" loading="lazy"></a>`
+      : "<span></span>";
+    const when = esc((e.wall_start || "").replace("T", " ").slice(11));
+    const tag = e.closed
+      ? `<span class="tag done">resolved · ${Math.round(e.duration_s)} s</span>`
+      : `<span class="tag live">ongoing · ${Math.round(e.duration_s)} s</span>`;
+    return `<div class="alert ${e.closed ? "" : "open"}">${img}<div>
+      <div><b>${esc(e.id)}</b> · worker T-${esc(e.track_id)}</div>
+      <div class="bad">No ${e.items.map(i => esc(label[i] || i)).join(", no ")}</div>
+      <div class="muted small">${when} · ${tag}</div></div></div>`;
+  }).join("");
+}
+
+async function call(path) {
+  busy = true; render(cur);
   try {
-    const s = await (await fetch("/api/live/status")).json();
-    let t = `${esc(s.state)}`;
-    if (s.camera) t += ` · ${esc(s.camera)} (${esc(s.source)})`;
-    if (s.analysis_fps) t += ` · ${s.analysis_fps} fps on ${esc(s.device)}`;
-    if (s.checking && s.checking.length) t += ` · checking ${s.checking.map(i => label[i] || i).join(", ")}`;
-    if (s.error) t += ` · <span class="bad">${esc(s.error)}</span>`;
-    $("#status").innerHTML = t;
-    if (s.state === "running" && !streaming) attach();
-    {
-      const ev = await (await fetch("/api/live/events")).json();
-      $("#alerts").innerHTML = ev.length ? ev.map(e => `<div class="alert">
-        ${e.evidence_crop ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}" target="_blank"><img src="/outputs/${encodeURI(e.evidence_crop)}" alt=""></a>` : "<span></span>"}
-        <div><b>${esc(e.id)}</b> · worker T-${e.track_id}<br><span class="bad">No ${e.items.map(i => esc(label[i] || i)).join(", no ")}</span><br>
-        <span class="muted">${esc((e.wall_start || "").replace("T", " "))}${e.closed ? ` · ${e.duration_s} s` : " · ongoing"}</span></div></div>`).join("") : "None yet.";
-    }
-  } catch (e) {}
-  setTimeout(poll, 2000);
+    const body = path === "start" ? JSON.stringify({source: $("#source").value.trim() || null}) : undefined;
+    const r = await fetch("/api/live/" + path, {method: "POST", headers: {"Content-Type": "application/json"}, body});
+    const s = await r.json();
+    busy = false;
+    render(r.ok ? s : {...cur, state: "error", error: s.detail || r.statusText});
+  } catch (e) {
+    busy = false;
+    render({...cur, state: "error", error: "Server not reachable: " + e.message});
+  }
+  poll();
+}
+$("#start").onclick = () => { lastEvents = ""; call("start"); };
+$("#stop").onclick = () => call("stop");
+$("#source").onkeydown = e => { if (e.key === "Enter" && !$("#start").disabled) $("#start").click(); };
+
+async function poll() {
+  clearTimeout(pollTimer);
+  try {
+    const [s, ev] = await Promise.all([
+      fetch("/api/live/status").then(r => r.json()),
+      fetch("/api/live/events").then(r => r.json()),
+    ]);
+    if (!busy) render(s);
+    renderEvents(ev);
+  } catch (e) {
+    if (!busy) render({...cur, state: "error", error: "Server not reachable"});
+  }
+  // Poll quickly while things are changing, slowly when idle.
+  pollTimer = setTimeout(poll, cur.state === "running" || cur.state === "stopped" ? 1500 : 700);
 }
 poll();
 </script>
