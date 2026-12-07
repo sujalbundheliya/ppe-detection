@@ -62,3 +62,27 @@ def test_bad_source_reports_error_and_stops_cleanly(tmp_path):
     assert "cannot open" in m.status()["error"]
     m.stop()
     assert m.state == "stopped" and not m.running
+
+
+def test_item_selection_applies_to_running_feed(tmp_path):
+    m = make_monitor(tmp_path)
+    m.start(items=["helmet"])
+    assert m.pipeline.required == ["helmet"]
+    assert wait_for(lambda: m.state == "running")
+    m.set_items(["vest", "gloves"])  # FakeDetector (voxdroid classes) has no gloves
+    assert m.pipeline.required == ["vest"]
+    st = m.status()
+    assert st["selected"] == ["vest", "gloves"] and st["checking"] == ["vest"]
+    assert "gloves" not in st["detectable"]
+    m.set_items([])
+    assert m.pipeline.required == []
+    m.stop()
+
+
+def test_unknown_item_is_rejected(tmp_path):
+    import pytest
+
+    m = make_monitor(tmp_path)
+    with pytest.raises(ValueError):
+        m.set_items(["cape"])
+    assert m.selected == m.cfg.ppe.required

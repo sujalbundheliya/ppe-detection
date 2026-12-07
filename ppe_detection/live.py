@@ -16,6 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .classes import ITEM_LABELS
 from .config import Config
 from .pipeline import Pipeline
 from .violations import ViolationEvent
@@ -137,6 +138,8 @@ class LiveMonitor:
         self.started_at: datetime | None = None
         self.run_dir: Path | None = None
         self.pipeline: Pipeline | None = None
+        # What to check, as chosen on the live page; None = cfg.ppe.required.
+        self.items: list[str] | None = None
         self._t0 = time.monotonic()
 
     # -- control ----------------------------------------------------------------------------
@@ -144,11 +147,30 @@ class LiveMonitor:
     def running(self) -> bool:
         return any(t.is_alive() for t in self._threads)
 
-    def start(self, source: str | None = None) -> None:
+    @property
+    def selected(self) -> list[str]:
+        return list(self.cfg.ppe.required if self.items is None else self.items)
+
+    def set_items(self, items: list[str]) -> list[str]:
+        """Choose which PPE items to check. Applies to the running feed straight away."""
+        clean = list(dict.fromkeys(str(i).strip().lower() for i in items))
+        unknown = [i for i in clean if i not in ITEM_LABELS]
+        if unknown:
+            raise ValueError(f"unknown PPE item(s): {', '.join(unknown)}")
+        self.items = clean
+        pipe = self.pipeline
+        if pipe is not None:
+            pipe.set_required(clean)
+        log.info("Live monitor now checking: %s", ", ".join(clean) or "nothing (people only)")
+        return clean
+
+    def start(self, source: str | None = None, items: list[str] | None = None) -> None:
+        if items is not None:
+            self.set_items(items)
         source = str(source if source else self.cfg.live.source)
         with self._ctl:
             if self.running and source == self.source and not self._stop.is_set():
-                return  # already watching this source: a second click is a no-op
+                return  # already watching this source (a new item choice was applied above)
             self._stop_locked()
             self.source = source
             self.error = None
@@ -180,7 +202,7 @@ class LiveMonitor:
             self.pipeline = Pipeline(
                 self.cfg, self.detector, fps, self.cfg.live.camera_name, self.run_dir,
                 wall_clock=lambda t: (started + timedelta(seconds=t)).isoformat(timespec="seconds"),
-                on_open=self._on_open, on_close=self._on_close,
+                on_open=self._on_open, on_close=self._on_close, required=self.selected,
             )
             self.state = "connecting"
             self._threads = [
@@ -242,6 +264,10 @@ class LiveMonitor:
             "model": getattr(self.detector, "name", None),
             "device": getattr(self.detector, "device", None),
             "checking": [] if self.pipeline is None else self.pipeline.required,
+            "selected": self.selected,
+            "items": ITEM_LABELS,
+            # Items the loaded model can see; None until the model has been loaded once.
+            "detectable": None if self.detector is None else sorted(self.detector.class_map.detectable_items()),
             "violations": total,
             "ongoing": ongoing,
         }

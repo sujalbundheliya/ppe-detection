@@ -12,12 +12,19 @@ model:
   # "auto" uses the first of these that is already downloaded, in that order.
   weights: auto
   imgsz: null        # null = the model's own default (640; 896 for safetyvision-v2)
-  device: auto       # auto | cpu | cuda | cuda:0 | mps | intel:gpu (OpenVINO on an Intel iGPU)
+  device: auto       # auto | cpu | cuda | cuda:0 | mps | intel:gpu. auto picks an NVIDIA GPU, then an
+                     # Intel graphics chip (OpenVINO, ~6x faster than a laptop CPU), then the CPU
   # auto: on a CPU, use the OpenVINO copy made by `python -m ppe_detection weights export`
   # when it exists (2-3x faster on Intel CPUs). openvino: make that copy if missing. pt: never.
   format: auto
   conf: 0.25         # raw detector floor; the per-role thresholds below decide what counts
   iou: 0.5
+  # Second model for helmet and vest. SH17 has no "no helmet"/"no vest" class and misses many
+  # helmets and vests; voxdroid's boxes fill the gaps. On 1,000 site photos this raised correct
+  # helmet alerts from 46% to 61% and vest from 38% to 51%. Costs one more model run per frame
+  # (~35 ms on an Intel iGPU). auto = voxdroid-yolo26s if downloaded; none = off.
+  helper_weights: none
+  helper_items: [helmet, vest]
 
 ppe:
   # Items every tracked person must wear. Choose from:
@@ -42,7 +49,8 @@ ppe:
     crop_padding: 0.5
     recheck_s: 1.0     # reuse the answer for the same person's eyewear for this long
     weights: clip-b32
-  min_person_height: 60          # pixels; smaller people are drawn but not judged
+  min_person_height: 100         # pixels; smaller (distant) people are drawn but not judged.
+                                 # 60 -> 100 cut false helmet/vest alerts by about a third.
   # A "NO-Hardhat"-style box with no person around it gets a person box built around it,
   # so close-up shots where the person detector misses still produce violations.
   orphan_negatives_as_people: true

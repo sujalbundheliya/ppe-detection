@@ -60,3 +60,11 @@ def test_webcam_frames_come_back_annotated(tmp_path, monkeypatch):
         assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     assert c.post("/api/webcam/frame?sid=bad!id", content=buf.tobytes()).status_code == 400
     assert c.get("/api/webcam/events?sid=test1").status_code == 200
+
+
+def test_live_item_selection(tmp_path):
+    c, _ = make_client(tmp_path)
+    assert "helmet" in c.get("/api/live/status").json()["items"]
+    r = c.post("/api/live/items", json={"items": ["helmet", "mask"]})
+    assert r.status_code == 200 and r.json()["selected"] == ["helmet", "mask"]
+    assert c.post("/api/live/items", json={"items": ["cape"]}).status_code == 400

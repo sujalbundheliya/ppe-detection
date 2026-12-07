@@ -21,3 +21,7 @@ venv/
 *.egg-info/
 # Local settings and secrets (camera passwords etc.)
 .env
+# Intel graphics driver compile log (written by OpenVINO on the iGPU)
+kernel.errors.txt
+# Evaluation datasets (large, downloaded)
+datasets/

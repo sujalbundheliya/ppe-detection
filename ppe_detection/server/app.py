@@ -27,6 +27,11 @@ VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".m4v", ".mpg", ".mpeg", ".wmv", "
 
 class LiveStart(BaseModel):
     source: str | None = None
+    items: list[str] | None = None  # PPE items to check; None = the config's ppe.required
+
+
+class LiveItems(BaseModel):
+    items: list[str]
 
 
 def create_app(cfg: Config, detector=None) -> FastAPI:
@@ -63,6 +68,16 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
         executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="PPE detection", version="0.1.0", lifespan=lifespan)
+    @app.middleware("http")
+    async def no_stale_ui(request, call_next):
+        # Pages and their CSS/JS change with the code: make browsers revalidate (a cheap 304)
+        # instead of showing an old layout after an update.
+        resp = await call_next(request)
+        p = request.url.path
+        if p.startswith("/static/") or resp.headers.get("content-type", "").startswith("text/html"):
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
     app.mount("/outputs", StaticFiles(directory=str(out_root)), name="outputs")
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
@@ -150,19 +165,34 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
             return m.status()
         from ..live import mask_source
 
+        from ..classes import ITEM_LABELS
+
         return {"state": "stopped", "running": False, "violations": 0, "ongoing": 0,
-                "camera": cfg.live.camera_name, "source": mask_source(cfg.live.source)}
+                "camera": cfg.live.camera_name, "source": mask_source(cfg.live.source),
+                "selected": list(cfg.ppe.required), "items": ITEM_LABELS, "detectable": None}
 
     @app.post("/api/live/start")
     def live_start(body: LiveStart | None = None) -> dict:
         m = get_monitor()
         source = body.source.strip() if body and body.source and body.source.strip() else None
         try:
-            m.start(source)
+            m.start(source, body.items if body else None)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         except Exception as e:  # noqa: BLE001 - report it on the page instead of a bare 500
             log.exception("live start failed")
             m.error = m.error or str(e)
             m.state = "error"
+        return m.status()
+
+    @app.post("/api/live/items")
+    def live_items(body: LiveItems) -> dict:
+        """Pick which PPE items the live feed checks; a running feed switches immediately."""
+        m = get_monitor()
+        try:
+            m.set_items(body.items)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         return m.status()
 
     @app.post("/api/live/stop")

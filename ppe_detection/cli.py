@@ -75,8 +75,10 @@ def _cmd_serve(a) -> int:
 
 
 def _cmd_weights(a) -> int:
+    from .detector import Detector
     from .weights import CLIP, DEFAULT, KNOWN, download, export, models_dir
 
+    HELPER = Detector.HELPER_AUTO  # helmet/vest helper for the default model
     if a.action == "list":
         for w in [*KNOWN.values(), CLIP]:
             have = (models_dir() / w.filename).exists()
@@ -84,11 +86,11 @@ def _cmd_weights(a) -> int:
         print(f"\n* = downloaded into {models_dir()}")
         return 0
     if a.action == "export":
-        names = a.names or [DEFAULT]
+        names = a.names or [DEFAULT, HELPER]  # the helper model runs on every frame too
         for n in names:
             print(f"{n}: {export(n, a.format, a.imgsz)}")
         return 0
-    names = [*KNOWN, CLIP.alias] if a.all else (a.names or [DEFAULT, CLIP.alias])
+    names = [*KNOWN, CLIP.alias] if a.all else (a.names or [DEFAULT, HELPER, CLIP.alias])
     failed = 0
     for n in names:
         if n not in KNOWN and n != CLIP.alias:

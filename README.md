@@ -1,3 +1,6 @@
+.\.venv\Scripts\Activate.ps1
+python -m ppe_detection serve
+
 # PPE detection
 
 Checks workers for a hard hat, a high-visibility vest, gloves and safety goggles. It uses free, pretrained models, so nothing needs training. Ordinary glasses and sunglasses don't count as safety goggles: every pair of eyewear gets a second look from a pretrained image model before it counts.
@@ -124,7 +127,8 @@ Everything is in `configs/default.yaml`. Pass your own file with `--config my.ya
 | `ppe.eyewear_check.enabled` | `true` | Second look at every pair of eyewear, so ordinary glasses and sunglasses don't count as goggles. |
 | `ppe.eyewear_check.threshold` | `0.6` | Higher rejects more ordinary glasses but also some real goggles (see "How well it works"). |
 | `ppe.absent_counts_as_missing` | `true` | Count an item as missing when the model sees neither the item nor a "no item" box. Turn this off for close-up shots where the body is cut off. |
-| `ppe.min_person_height` | `60` | People smaller than this are too far away to judge. |
+| `ppe.min_person_height` | `100` | People smaller than this are too far away to judge. |
+| `model.helper_weights` | `auto` | Second model for helmet and vest (`voxdroid-yolo26s` when downloaded). `none` turns it off. |
 | `violations.min_duration_s` | `2.0` | How long an item must be missing before it counts. |
 | `violations.cooldown_s` | `30` | How long before the same worker can raise the same violation again. |
 | `video.sample_fps` | `5` | Frames analysed per second in recorded videos. The annotated video still keeps every frame. |
@@ -161,11 +165,14 @@ These numbers come from a quick check, not a formal benchmark.
 
 | Model | Gloves | Goggles | Helmet | Vest | ms per image (4 CPU cores) |
 | --- | --- | --- | --- | --- | --- |
-| **sh17-yolov8s** (OpenVINO, eyewear check) | **0.82 / 0.63** | **0.81 / 0.85** | 0.47 / 0.76 | 0.38 / 0.78 | 51 |
+| **sh17-yolov8s + voxdroid helper** (default: OpenVINO, eyewear check, people ≥ 100 px) | 0.81 / 0.62 | 0.81 / 0.85 | **0.67 / 0.60** | **0.58 / 0.70** | 73 (Iris Xe iGPU) |
+| sh17-yolov8s alone (OpenVINO, eyewear check) | **0.82 / 0.63** | **0.81 / 0.85** | 0.47 / 0.76 | 0.38 / 0.78 | 51 |
 | sh17-yolov8n (OpenVINO, eyewear check) | 0.78 / 0.58 | 0.57 / 0.83 | 0.46 / 0.73 | 0.35 / 0.76 | 30 |
 | voxdroid-yolo26s (previous default) | no | no | 0.51 / 0.58 | 0.43 / 0.69 | 118 (PyTorch) |
 
 Each cell is precision / recall. Run it yourself with `python -m ppe_detection evaluate --data <dataset folder> --weights sh17-yolov8s`.
+
+**Helmet and vest helper.** SH17 has no "no helmet" or "no vest" class, so every helmet or vest it misses becomes a false alert. The default setup also runs `voxdroid-yolo26s` and adds its helmet and vest boxes (`model.helper_weights`). Its explicit "NO-Hardhat" boxes are right about 94% of the time. Together with not judging people under 100 px tall, correct helmet alerts went from 46% to 67% and vest from 38% to 58% on all 1,000 images. The cost is catching fewer real violations: helmet 75% to 60%, vest 78% to 70%. Set `model.helper_weights: none` and `ppe.min_person_height: 60` for the old behaviour.
 
 In practice, gloves and goggles are the strongest items: about 4 out of 5 flags are right. Helmet and vest flags are right about 40 to 50% of the time, because SH17 often misses a helmet or vest that is there, and the system then reports it missing. Video helps, because a violation has to last 2 seconds and is reported once per worker, so one-frame mistakes drop out. But expect to review each violation.
 

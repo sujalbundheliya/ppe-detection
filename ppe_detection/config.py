@@ -19,6 +19,10 @@ class ModelConfig:
     format: str = "auto"  # auto | openvino | torch
     conf: float = 0.25
     iou: float = 0.5
+    # A second model whose boxes for ``helper_items`` are added to the main model's. "auto" uses
+    # voxdroid-yolo26s (if downloaded) when the main model has no "no helmet"/"no vest" classes.
+    helper_weights: str = "auto"
+    helper_items: list[str] = field(default_factory=lambda: ["helmet", "vest"])
 
 
 @dataclass
@@ -46,7 +50,7 @@ class PPEConfig:
     # (a face for goggles, bare hands for gloves). A worker seen from behind isn't flagged for
     # goggles just because their eyes aren't visible.
     require_visible: list[str] = field(default_factory=lambda: ["gloves", "goggles"])
-    min_person_height: int = 60
+    min_person_height: int = 100
     orphan_negatives_as_people: bool = True
     eyewear_check: EyewearConfig = field(default_factory=EyewearConfig)
 

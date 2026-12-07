@@ -4,39 +4,157 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PPE Live</title>
 <link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/static/style.css">
+<style>
+  /* Live-page styles live here so a cached style.css can never break this page. */
+  .lp main { max-width: 1320px; }
+  .lp .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+  .lp .cam-title { display: flex; flex-direction: column; min-width: 0; }
+  .lp .cam-title b { font-size: 1.15rem; }
+  .lp .cam-title span { font-size: .85rem; }
+  .lp .toolbar .grow { flex: 1; }
+  .lp .src { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
+  .lp .src input { width: 240px; }
+  .lp .toolbar button { min-width: 84px; font-weight: 600; }
+  .lp button.stop { background: var(--red); }
+  .lp .toolbar button { transition: background .15s, color .15s, opacity .15s; }
+  .lp .toolbar button:not(:disabled):hover { filter: brightness(1.08); }
+  /* A disabled button turns grey and flat, so only the button you can press has colour. */
+  .lp .toolbar button:disabled { background: var(--line); color: var(--muted); opacity: 1; cursor: not-allowed; filter: none; }
+  .lp .src input:disabled { background: var(--card); color: var(--muted); cursor: not-allowed; }
+  .lp .pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px; border-radius: 999px;
+              font-size: .85rem; font-weight: 600; border: 1px solid var(--line); background: var(--bg); color: var(--muted); white-space: nowrap; }
+  .lp .pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .lp .pill.ok { color: var(--green); border-color: #b7dfc2; background: #e6f4ea; }
+  .lp .pill.ok i { animation: blink 1.4s infinite; }
+  .lp .pill.warn { color: #9a5b00; border-color: #f3d39b; background: #fff4e0; }
+  .lp .pill.err { color: var(--red); border-color: #f5c2c0; background: #fdecea; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .lp #error { margin-top: 10px; padding: 8px 12px; border-radius: 6px; background: #fdecea; color: var(--red); font-size: .92rem; }
+  .lp #error[hidden] { display: none; }
+
+  .lp .detect { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .lp .detect-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .lp .detect-head b { font-size: .95rem; }
+  .lp .detect-head .links { display: flex; gap: 10px; font-size: .85rem; }
+  .lp .detect-head .links a { cursor: pointer; }
+  .lp .checks { display: flex; flex-wrap: wrap; gap: 8px; }
+  .lp .check { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+               border: 1px solid var(--line); background: var(--bg); font-size: .9rem; user-select: none; }
+  .lp .check input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .lp .check:has(input:checked) { border-color: var(--accent); }
+  .lp .check.na { opacity: .5; cursor: not-allowed; }
+  .lp .check.na input { cursor: not-allowed; }
+  .lp .check small { color: var(--muted); font-size: .75rem; }
+  .lp #detectNote { font-size: .82rem; margin-top: 6px; min-height: 1em; }
+  .lp .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .lp .tile { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .lp .tile small { display: block; color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+  .lp .tile b { display: block; font-size: 1.35rem; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .lp .tile.alarm b { color: var(--red); }
+  .lp .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .lp .chip { font-size: .8rem; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+
+  .lp .grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+  @media (max-width: 960px) { .lp .grid { grid-template-columns: 1fr; } }
+  .lp .feed-wrap { position: relative; border-radius: 10px; overflow: hidden; background: #0b0d10; aspect-ratio: 16 / 9; }
+  .lp .feed-wrap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .lp .feed-wrap img:not([src]) { visibility: hidden; }
+  .lp .badge { position: absolute; top: 12px; left: 12px; padding: 3px 10px; border-radius: 4px; font-size: .78rem; font-weight: 700;
+               letter-spacing: .06em; background: var(--red); color: #fff; }
+  .lp .badge[hidden], .lp .overlay[hidden] { display: none; }
+  .lp .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center;
+                 background: rgba(11,13,16,.8); color: #fff; font-size: 1.05rem; text-align: center; padding: 20px; }
+  .lp .spin { width: 32px; height: 32px; border-radius: 50%; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin 1s linear infinite; }
+  .lp .spin[hidden] { display: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .lp .hint { font-size: .88rem; margin-top: 12px; }
+
+  .lp .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; max-height: calc(100vh - 120px); }
+  .lp .panel-head { padding: 12px 14px 0; }
+  .lp .panel-head h3 { margin: 0 0 10px; display: flex; justify-content: space-between; align-items: baseline; }
+  .lp .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+  .lp .tabs button { background: none; color: var(--muted); border-radius: 0; padding: 6px 10px; min-width: 0; font-weight: 600;
+                     border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .lp .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .lp .list { overflow-y: auto; padding: 4px 14px 10px; }
+  .lp .empty { padding: 28px 8px; text-align: center; }
+  .lp .ev { display: grid; grid-template-columns: 76px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .lp .ev:last-child { border-bottom: none; }
+  .lp .ev img { width: 76px; height: 96px; object-fit: cover; border-radius: 6px; display: block; background: #0b0d10; }
+  .lp .ev .noimg { width: 76px; height: 96px; border-radius: 6px; background: var(--line); }
+  .lp .ev-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .lp .ev-top b { font-size: .95rem; }
+  .lp .status { font-size: .75rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .lp .status.live { background: #fdecea; color: var(--red); }
+  .lp .status.done { background: #e6f4ea; color: var(--green); }
+  .lp .missing { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .lp .missing span { font-size: .78rem; font-weight: 600; padding: 1px 8px; border-radius: 4px; background: #fdecea; color: var(--red); }
+  .lp .meta { font-size: .82rem; }
+  @media (prefers-color-scheme: dark) {
+    .lp .pill.ok, .lp .status.done { background: #17301d; border-color: #275c33; }
+    .lp .pill.warn { background: #3a2c10; border-color: #6b5220; color: #f0b44a; }
+    .lp .pill.err, .lp #error, .lp .status.live, .lp .missing span { background: #3a1716; border-color: #6b2a28; }
+  }
+</style>
 </head>
-<body>
+<body class="lp">
 <header><b>PPE Detection</b><a href="/">Recorded video</a><a href="/webcam">Webcam</a><a class="on" href="/live">Camera stream</a></header>
 <main>
-  <div class="card controls">
-    <div class="row">
-      <button id="start">Start</button>
-      <button id="stop" class="secondary" disabled>Stop</button>
-      <label class="src">Camera
+  <div class="card">
+    <div class="toolbar">
+      <div class="cam-title"><b id="camName">Camera</b><span id="camSrc" class="muted">Source: server default</span></div>
+      <span id="pill" class="pill"><i></i><span>Stopped</span></span>
+      <div class="grow"></div>
+      <label class="src">Camera source
         <input id="source" type="text" placeholder="server default" spellcheck="false" autocomplete="off"
-               title="Webcam index (0, 1, ...) or an RTSP/HTTP URL. Leave empty for the server's PPE_LIVE_SOURCE.">
+               title="Webcam number (0, 1, ...) or an RTSP/HTTP address. Leave empty for the server's PPE_LIVE_SOURCE.">
       </label>
-      <span id="pill" class="pill stopped">Stopped</span>
+      <button id="start">Start</button>
+      <button id="stop" class="stop" disabled>Stop</button>
     </div>
-    <div id="stats" class="stats muted"></div>
-    <div id="error" class="bad" hidden></div>
-  </div>
-  <div class="live">
-    <div class="feed-wrap">
-      <img id="feed" class="feed" alt="Live annotated feed">
-      <div id="overlay" class="overlay"><span>Stopped. Press Start to watch the camera.</span></div>
-    </div>
-    <div class="card alerts">
-      <div class="alerts-head"><h3>Violations</h3><span id="counts" class="muted"></span></div>
-      <div id="alerts" class="muted">None yet.</div>
+    <div id="error" hidden></div>
+    <div class="detect">
+      <div class="detect-head"><b>What to detect</b>
+        <span class="links"><a id="allItems">Select all</a><a id="noItems">Clear</a></span></div>
+      <div id="checks" class="checks"></div>
+      <div id="detectNote" class="muted"></div>
     </div>
   </div>
-  <p class="muted">Leave Camera empty to use the server's configured source (PPE_LIVE_SOURCE). Close the Webcam tab and other camera apps first: a webcam can only be used by one program at a time.</p>
+
+  <div class="tiles">
+    <div class="tile"><small>Speed</small><b id="tFps">–</b></div>
+    <div class="tile"><small>Frames checked</small><b id="tFrames">–</b></div>
+    <div class="tile"><small>Running for</small><b id="tUptime">–</b></div>
+    <div class="tile" id="tileOngoing"><small>Ongoing violations</small><b id="tOngoing">0</b></div>
+    <div class="tile"><small>Total this run</small><b id="tTotal">0</b></div>
+    <div class="tile"><small>Checking</small><div id="chips" class="chips muted">–</div></div>
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="feed-wrap">
+        <img id="feed" alt="Live camera with detections">
+        <span id="badge" class="badge" hidden>● LIVE</span>
+        <div id="overlay" class="overlay"><div id="spin" class="spin" hidden></div><span id="ovText">Stopped. Press Start to watch the camera.</span></div>
+      </div>
+      <p class="muted hint">Leave Camera source empty to use the server's configured camera. A webcam works with one program at a time, so close the Webcam tab and other camera apps first.</p>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Violations <span id="counts" class="muted" style="font-size:.85rem;font-weight:400"></span></h3>
+        <div class="tabs">
+          <button data-f="all" class="on">All</button><button data-f="open">Ongoing</button><button data-f="closed">Resolved</button>
+        </div>
+      </div>
+      <div id="alerts" class="list"><div class="empty muted">None yet.</div></div>
+    </div>
+  </div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const label = {helmet:"helmet", vest:"safety vest", gloves:"gloves", goggles:"goggles", mask:"mask", harness:"harness", boots:"safety boots", ear_protection:"ear protection"};
+const LABEL = {helmet:"Helmet", vest:"Safety vest", gloves:"Gloves", goggles:"Glasses", mask:"Mask", harness:"Harness", boots:"Safety boots", ear_protection:"Ear protection"};
+const label = i => LABEL[i] || i;
 const ACTIVE = ["loading model", "connecting", "running", "reconnecting"];
 const MSG = {
   "stopped": "Stopped. Press Start to watch the camera.",
@@ -46,78 +164,181 @@ const MSG = {
   "finished": "The video file ended.",
   "error": "Could not start. See the error above.",
 };
-let busy = false, streaming = false, lastEvents = "", pollTimer = null, cur = {state: "stopped"};
+// ---- "What to detect" checklist. The server holds the choice (a running feed switches at once);
+// the browser remembers it too, so it survives a server restart.
+// Only these are offered on the page; other items in the config are left unticked.
+const ORDER = ["helmet", "vest", "gloves", "goggles"];
+const SAVED_KEY = "ppe.live.items";
+let itemsSent = 0, itemsSynced = false;
+function savedItems() { try { const v = JSON.parse(localStorage.getItem(SAVED_KEY)); return Array.isArray(v) ? v.filter(k => ORDER.includes(k)) : null; } catch { return null; } }
+function chosenItems() { return [...document.querySelectorAll("#checks input:checked")].map(x => x.value); }
+function renderChecks(s) {
+  const names = LABEL, keys = ORDER;
+  const can = s.detectable ? new Set(s.detectable) : null;
+  const box = $("#checks");
+  if (!box.children.length) {
+    box.innerHTML = keys.map(k => `<label class="check" data-k="${esc(k)}"><input type="checkbox" value="${esc(k)}"><span>${esc(names[k] || k)}</span><small hidden>not in model</small></label>`).join("");
+    box.querySelectorAll("input").forEach(x => x.onchange = sendItems);
+  }
+  const sel = new Set(s.selected || []);
+  box.querySelectorAll(".check").forEach(el => {
+    const k = el.dataset.k, inp = el.querySelector("input"), na = can && !can.has(k);
+    if (!itemsSent) inp.checked = sel.has(k);  // don't fight a click that is still on its way
+    el.classList.toggle("na", !!na);
+    el.querySelector("small").hidden = !na;
+    el.title = na ? `The loaded model (${s.model || "?"}) can't detect ${names[k] || k}.` : "";
+  });
+  const picked = chosenItems(), off = can ? picked.filter(k => !can.has(k)) : [];
+  $("#detectNote").textContent = !picked.length
+    ? "Nothing selected: people are tracked but no violations are raised."
+    : off.length ? `Skipped, the model can't see them: ${off.map(label).join(", ")}.`
+    : ACTIVE.includes(s.state) ? "Changes apply to the live feed immediately." : "";
+}
+async function sendItems() {
+  const items = chosenItems();
+  localStorage.setItem(SAVED_KEY, JSON.stringify(items));
+  const n = ++itemsSent;
+  try {
+    const r = await fetch("/api/live/items", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({items})});
+    const s = await r.json();
+    if (n === itemsSent) { itemsSent = 0; if (r.ok && !busy) render(s); }
+  } catch { if (n === itemsSent) itemsSent = 0; }
+}
+function setAll(on) {
+  document.querySelectorAll("#checks .check:not(.na) input").forEach(x => x.checked = on);
+  sendItems();
+}
+$("#allItems").onclick = () => setAll(true);
+$("#noItems").onclick = () => setAll(false);
 
-function attach() {
-  if (streaming) return;
-  streaming = true;
-  $("#feed").src = "/api/live/stream?t=" + Date.now();
+const sleep = ms => new Promise(res => setTimeout(res, ms));
+let busy = false, lastEvents = "", events = [], filter = "all", pollTimer = null, cur = {state: "stopped"};
+
+// ---- video: fetch the latest annotated frame in a loop. Short requests never get stuck
+// behind other tabs' connections the way one endless MJPEG stream can.
+let feeding = false, gotFrame = false;
+async function feedLoop() {
+  if (feeding) return;
+  feeding = true;
+  while (ACTIVE.includes(cur.state)) {
+    const t0 = performance.now();
+    try {
+      const r = await fetch("/api/live/frame.jpg?t=" + Date.now(), {cache: "no-store"});
+      if (r.ok) {
+        const blob = await r.blob();
+        if (!ACTIVE.includes(cur.state)) break;
+        const img = $("#feed"), old = img.src;
+        img.src = URL.createObjectURL(blob);
+        if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        if (!gotFrame) { gotFrame = true; render(cur); }
+      } else {
+        await sleep(300);
+      }
+    } catch { await sleep(1000); }
+    const wait = 80 - (performance.now() - t0);  // at most ~12 frames a second
+    if (wait > 0) await sleep(wait);
+  }
+  feeding = false;
 }
-function detach() {
-  streaming = false;
-  $("#feed").removeAttribute("src");
+function clearFeed() {
+  const img = $("#feed");
+  if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  img.removeAttribute("src");
+  gotFrame = false;
 }
-$("#feed").onerror = () => { streaming = false; };  // re-attached on the next poll if still running
+
+function uptime(iso) {
+  if (!iso) return "–";
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+}
 
 function render(s) {
   cur = s;
-  const active = ACTIVE.includes(s.state);
+  const active = ACTIVE.includes(s.state), running = s.state === "running";
   $("#start").disabled = busy || active;
   $("#stop").disabled = busy || !active;
   $("#source").disabled = busy || active;
-  if (!$("#source").value && !active && s.source && document.activeElement !== $("#source")) $("#source").placeholder = `server default (${s.source})`;
+
+  $("#camName").textContent = s.camera || "Camera";
+  $("#camSrc").textContent = "Source: " + (s.source != null && s.source !== "" ? s.source : "server default");
+  if (!active && s.source && document.activeElement !== $("#source")) $("#source").placeholder = `server default (${s.source})`;
 
   const pill = $("#pill");
-  pill.className = "pill " + (s.state === "running" ? "ok" : s.state === "error" ? "err" : active ? "warn" : "stopped");
-  pill.textContent = busy && !active ? "Starting..." : s.state.charAt(0).toUpperCase() + s.state.slice(1);
-
-  const bits = [];
-  if (s.camera) bits.push(`<b>${esc(s.camera)}</b> (${esc(s.source)})`);
-  if (s.state === "running") {
-    bits.push(`${s.analysis_fps} fps on ${esc(s.device)}`);
-    bits.push(`${s.frames_analysed} frames checked`);
-  }
-  if (s.checking && s.checking.length) bits.push(`checking ${s.checking.map(i => esc(label[i] || i)).join(", ")}`);
-  if (s.reconnects) bits.push(`${s.reconnects} reconnect${s.reconnects > 1 ? "s" : ""}`);
-  $("#stats").innerHTML = bits.join(" · ");
+  pill.className = "pill " + (running ? "ok" : s.state === "error" ? "err" : active ? "warn" : "");
+  pill.querySelector("span").textContent = busy && !active ? "Starting..." : s.state.charAt(0).toUpperCase() + s.state.slice(1);
   $("#error").hidden = !s.error;
   $("#error").textContent = s.error || "";
 
-  // The feed only shows real pictures while running; otherwise say what is happening.
-  const warming = s.state === "running" && !s.frames_analysed;
-  $("#overlay").hidden = s.state === "running" && !warming;
-  $("#overlay span").textContent = warming ? "Camera connected. Running the first detection..." : (MSG[s.state] || s.state);
-  if (active) attach(); else detach();
+  $("#tFps").textContent = running ? `${s.analysis_fps} fps` : "–";
+  $("#tFps").title = running ? `on ${s.device}` + (s.reconnects ? ` · ${s.reconnects} reconnects` : "") : "";
+  $("#tFrames").textContent = running ? (s.frames_analysed || 0).toLocaleString() : "–";
+  $("#tUptime").textContent = active ? uptime(s.started_at) : "–";
+  $("#tOngoing").textContent = s.ongoing || 0;
+  $("#tileOngoing").classList.toggle("alarm", (s.ongoing || 0) > 0);
+  $("#tTotal").textContent = s.violations || 0;
+  $("#chips").innerHTML = s.checking && s.checking.length
+    ? s.checking.map(i => `<span class="chip">${esc(label(i))}</span>`).join("") : "–";
+
+  // Picture: show it once the first annotated frame is in; until then say what is happening.
+  const ready = running && gotFrame && s.frames_analysed > 0;
+  $("#overlay").hidden = ready;
+  $("#badge").hidden = !ready;
+  $("#spin").hidden = !(active || busy);
+  $("#ovText").textContent = running ? "Camera connected. Running the first detection..." : (MSG[s.state] || s.state);
+  if (active) feedLoop(); else clearFeed();
+
+  renderChecks(s);
+  // First load: bring back this browser's last choice, unless a feed is already running.
+  if (!itemsSynced && s.selected) {
+    itemsSynced = true;
+    const saved = savedItems();
+    if (saved && !active && saved.slice().sort().join() !== s.selected.slice().sort().join()) {
+      document.querySelectorAll("#checks input").forEach(x => x.checked = saved.includes(x.value));
+      sendItems();
+    }
+  }
 
   $("#counts").textContent = s.violations ? `${s.violations} total · ${s.ongoing || 0} ongoing` : "";
 }
 
-function renderEvents(ev) {
-  const key = JSON.stringify(ev);
-  if (key === lastEvents) return;  // only redraw when something changed: no flicker
+function renderEvents(ev, force) {
+  const key = JSON.stringify(ev) + filter;
+  if (key === lastEvents && !force) return;  // redraw only when something changed: no flicker
   lastEvents = key;
-  if (!ev.length) { $("#alerts").innerHTML = cur.state === "running" ? "None yet. Everyone is wearing their PPE." : "None yet."; return; }
-  $("#alerts").classList.remove("muted");
-  $("#alerts").innerHTML = ev.map(e => {
+  events = ev;
+  const shown = ev.filter(e => filter === "all" || (filter === "open" ? !e.closed : e.closed));
+  if (!shown.length) {
+    const msg = !ev.length
+      ? (cur.state === "running" ? "No violations. Everyone in view is wearing their PPE." : "None yet.")
+      : filter === "open" ? "Nothing ongoing right now." : "Nothing resolved yet.";
+    $("#alerts").innerHTML = `<div class="empty muted">${msg}</div>`;
+    return;
+  }
+  $("#alerts").innerHTML = shown.map(e => {
     const v = e.closed ? "c" : "o";  // the snapshot is replaced by a better one when the violation ends
     const img = e.evidence_crop
-      ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}?v=${v}" target="_blank" title="Open full frame"><img src="/outputs/${encodeURI(e.evidence_crop)}?v=${v}" alt="Snapshot of worker T-${esc(e.track_id)}" loading="lazy"></a>`
-      : "<span></span>";
-    const when = esc((e.wall_start || "").replace("T", " ").slice(11));
-    const tag = e.closed
-      ? `<span class="tag done">resolved · ${Math.round(e.duration_s)} s</span>`
-      : `<span class="tag live">ongoing · ${Math.round(e.duration_s)} s</span>`;
-    return `<div class="alert ${e.closed ? "" : "open"}">${img}<div>
-      <div><b>${esc(e.id)}</b> · worker T-${esc(e.track_id)}</div>
-      <div class="bad">No ${e.items.map(i => esc(label[i] || i)).join(", no ")}</div>
-      <div class="muted small">${when} · ${tag}</div></div></div>`;
+      ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}?v=${v}" target="_blank" title="Open the full frame"><img src="/outputs/${encodeURI(e.evidence_crop)}?v=${v}" alt="Snapshot of worker T-${esc(e.track_id)}" loading="lazy"></a>`
+      : `<div class="noimg"></div>`;
+    const when = esc((e.wall_start || "").replace("T", " ").slice(11, 19));
+    const dur = Math.round(e.duration_s);
+    return `<div class="ev">${img}<div>
+      <div class="ev-top"><b>${esc(e.id)}</b><span class="status ${e.closed ? "done" : "live"}">${e.closed ? "Resolved" : "Ongoing"}</span></div>
+      <div class="missing">${e.items.map(i => `<span>No ${esc(label(i).toLowerCase())}</span>`).join("")}</div>
+      <div class="meta muted">Worker T-${esc(e.track_id)} · ${when} · ${dur} s</div></div></div>`;
   }).join("");
 }
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  filter = b.dataset.f;
+  renderEvents(events, true);
+});
 
 async function call(path) {
   busy = true; render(cur);
   try {
-    const body = path === "start" ? JSON.stringify({source: $("#source").value.trim() || null}) : undefined;
+    const body = path === "start" ? JSON.stringify({source: $("#source").value.trim() || null, items: chosenItems()}) : undefined;
     const r = await fetch("/api/live/" + path, {method: "POST", headers: {"Content-Type": "application/json"}, body});
     const s = await r.json();
     busy = false;
@@ -136,16 +357,15 @@ async function poll() {
   clearTimeout(pollTimer);
   try {
     const [s, ev] = await Promise.all([
-      fetch("/api/live/status").then(r => r.json()),
-      fetch("/api/live/events").then(r => r.json()),
+      fetch("/api/live/status", {cache: "no-store"}).then(r => r.json()),
+      fetch("/api/live/events", {cache: "no-store"}).then(r => r.json()),
     ]);
     if (!busy) render(s);
     renderEvents(ev);
   } catch (e) {
     if (!busy) render({...cur, state: "error", error: "Server not reachable"});
   }
-  // Poll quickly while things are changing, slowly when idle.
-  pollTimer = setTimeout(poll, cur.state === "running" || cur.state === "stopped" ? 1500 : 700);
+  pollTimer = setTimeout(poll, cur.state === "stopped" ? 1500 : 700);
 }
 poll();
 </script>

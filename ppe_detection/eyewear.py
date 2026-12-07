@@ -6,7 +6,8 @@ model, with no fine-tuning: the crop around the eyes is compared with a few text
 ("a person wearing safety goggles" vs "a person wearing prescription glasses" ...). If it looks
 more like ordinary eyewear, the person counts as *not* wearing goggles, and the label says why.
 
-CLIP costs about 45 ms per crop on a 4-core CPU, so results are cached: a box that overlaps one
+CLIP costs 20-180 ms per crop depending on hardware (it runs on OpenVINO, on the Intel GPU
+when there is one), so results are cached: a box that overlaps one
 checked in the last ``recheck_s`` seconds reuses that answer.
 
 The text side is computed once and shipped in data/eyewear_text.npz (see
@@ -16,6 +17,7 @@ scripts/make_eyewear_prompts.py), so no tokenizer is needed at run time.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,6 +65,7 @@ class EyewearChecker:
     model: object = None
     text: np.ndarray | None = None  # (n_prompts, dim), L2-normalised
     n_safety: int = len(SAFETY_PROMPTS)
+    encoder: object = None  # OpenVINO image encoder (Intel GPU or CPU); None = use the torch model
     _cache: list[_Cached] = field(default_factory=list)
     calls: int = 0
     crops_scored: int = 0
@@ -83,11 +86,13 @@ class EyewearChecker:
         data = np.load(PROMPTS_FILE)
         if int(data["n_safety"]) != len(SAFETY_PROMPTS):
             raise RuntimeError("eyewear_text.npz is out of date; run scripts/make_eyewear_prompts.py")
-        return cls(cfg=cfg, model=model, text=data["text"].astype(np.float32), n_safety=int(data["n_safety"]))
+        return cls(cfg=cfg, model=model, text=data["text"].astype(np.float32), n_safety=int(data["n_safety"]),
+                   encoder=_openvino_encoder(path, model))
 
     def fresh(self) -> "EyewearChecker":
         """Same model, empty answer cache (one per video or camera)."""
-        return EyewearChecker(cfg=self.cfg, model=self.model, text=self.text, n_safety=self.n_safety)
+        return EyewearChecker(cfg=self.cfg, model=self.model, text=self.text, n_safety=self.n_safety,
+                              encoder=self.encoder)
 
     def _crop(self, frame: np.ndarray, box: np.ndarray) -> np.ndarray:
         H, W = frame.shape[:2]
@@ -106,8 +111,11 @@ class EyewearChecker:
         import torch
 
         x = torch.from_numpy(np.stack(crops)).permute(0, 3, 1, 2).float() / 255.0
-        with torch.no_grad():
-            img = self.model.encode_image(x).float().numpy()
+        if self.encoder is not None:
+            img = np.concatenate([self.encoder(x[i : i + 1].numpy()) for i in range(len(crops))]).astype(np.float32)
+        else:
+            with torch.no_grad():
+                img = self.model.encode_image(x).float().numpy()
         img /= np.linalg.norm(img, axis=1, keepdims=True) + 1e-9
         logits = 100.0 * img @ self.text.T
         logits -= logits.max(axis=1, keepdims=True)
@@ -139,3 +147,58 @@ class EyewearChecker:
 
     def is_safety(self, score: float) -> bool:
         return score >= self.cfg.threshold
+
+
+class _OpenVinoEncoder:
+    """CLIP's image encoder compiled with OpenVINO: ~20 ms on an Iris Xe and ~90 ms on a laptop
+    CPU, against ~180 ms for the TorchScript model. One request at a time (it's not re-entrant)."""
+
+    def __init__(self, compiled, device: str):
+        self.compiled = compiled
+        self.device = device
+        self._lock = threading.Lock()
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        with self._lock:
+            return np.asarray(self.compiled(x)[0])
+
+
+def _openvino_encoder(path: Path, model) -> _OpenVinoEncoder | None:
+    """Convert the encoder once (cached next to the weights), then compile it for the Intel GPU
+    if there is one, else the CPU. Any problem: None, and the torch model is used as before."""
+    try:
+        import openvino as ov
+        import torch
+    except ImportError:
+        return None
+    try:
+        core = ov.Core()
+        xml = path.with_name(path.stem + "_openvino") / "image_encoder.xml"
+        if xml.exists() and xml.stat().st_mtime >= path.stat().st_mtime:
+            ov_model = core.read_model(str(xml))
+        else:
+            class _Enc(torch.nn.Module):
+                def __init__(self, m):
+                    super().__init__()
+                    self.m = m
+
+                def forward(self, x):
+                    return self.m.encode_image(x)
+
+            log.info("Converting the eyewear model to OpenVINO (one-off, a few seconds)")
+            with torch.no_grad():
+                ov_model = ov.convert_model(_Enc(model), example_input=torch.zeros(1, 3, 224, 224))
+            xml.parent.mkdir(parents=True, exist_ok=True)
+            ov.save_model(ov_model, str(xml))
+        devices = (["GPU"] if any(d.startswith("GPU") for d in core.available_devices) else []) + ["CPU"]
+        for dev in devices:
+            try:
+                compiled = core.compile_model(ov_model, dev, {"PERFORMANCE_HINT": "LATENCY"})
+                compiled(np.zeros((1, 3, 224, 224), np.float32))  # fail here, not mid-stream
+                log.info("Eyewear check runs on OpenVINO %s", dev)
+                return _OpenVinoEncoder(compiled, dev)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Eyewear check can't use OpenVINO %s (%s)", dev, e)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Eyewear check stays on PyTorch (%s)", e)
+    return None

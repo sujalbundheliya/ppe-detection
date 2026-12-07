@@ -73,6 +73,7 @@ class Pipeline:
         wall_clock: Callable[[float], str | None] | None = None,
         on_open: Callable[[ViolationEvent], None] | None = None,
         on_close: Callable[[ViolationEvent], None] | None = None,
+        required: list[str] | None = None,
     ):
         self.cfg = cfg
         self.detector = detector
@@ -80,14 +81,10 @@ class Pipeline:
         self.evidence_dir = Path(evidence_dir)
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
         cm = detector.class_map
-        detectable = cm.detectable_items()
-        self.required = [i for i in cfg.ppe.required if i in detectable]
-        self.skipped = [i for i in cfg.ppe.required if i not in detectable]
-        if self.skipped:
-            log.warning("Model %s can't detect %s; not checking them", detector.name, self.skipped)
         if not cm.has_person:
             log.warning("Model %s has no person class; relying on 'NO-...' boxes only", detector.name)
-        self.eyewear = eyewear_checker(cfg) if "goggles" in self.required else None
+        self.eyewear = None
+        self.set_required(cfg.ppe.required if required is None else required)
         self.tracker = make_tracker(cfg, fps)
         self._user_open, self._user_close = on_open, on_close
         self.violations = ViolationTracker.from_config(
@@ -99,6 +96,18 @@ class Pipeline:
         )
         self.track_frames: Counter[int] = Counter()
         self._last = None
+
+    def set_required(self, items: list[str]) -> None:
+        """Choose which PPE items are checked. Safe to call while frames are being processed:
+        the next frame uses the new list. Items the model can't detect are skipped."""
+        detectable = self.detector.class_map.detectable_items()
+        wanted = list(dict.fromkeys(str(i).strip().lower() for i in items))
+        self.skipped = [i for i in wanted if i not in detectable]
+        if self.skipped:
+            log.warning("Model %s can't detect %s; not checking them", self.detector.name, self.skipped)
+        if "goggles" in wanted and "goggles" in detectable and self.eyewear is None:
+            self.eyewear = eyewear_checker(self.cfg)
+        self.required = [i for i in wanted if i in detectable]
 
     # -- evidence ---------------------------------------------------------------------------
     def save_evidence(self, ev: ViolationEvent) -> None:
