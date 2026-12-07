@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -40,19 +41,52 @@ def pick_device(device: str = "auto") -> str:
     return "cpu"
 
 
+def _has_openvino() -> bool:
+    try:
+        import openvino  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def openvino_copy(path: Path) -> Path:
+    return path.with_name(path.stem + "_openvino_model")
+
+
 class Detector:
-    """Ultralytics YOLO model (.pt, .onnx or an OpenVINO folder)."""
+    """Ultralytics YOLO model (.pt, .onnx or an OpenVINO folder).
+
+    ``.pt`` files are loaded with the restricted loader in safe_load.py, never plain unpickling.
+    With ``model.format: auto`` an OpenVINO export next to the .pt (made by
+    ``python -m ppe_detection weights export``) is used instead when running on a CPU or Intel GPU.
+    """
 
     def __init__(self, cfg: ModelConfig, allow_download: bool = True):
         from ultralytics import YOLO
 
+        from .safe_load import load_yolo
+
         path, default_imgsz = resolve(cfg.weights, allow_download=allow_download)
-        self.path = path
         self.imgsz = int(cfg.imgsz or default_imgsz or 640)
         self.device = pick_device(cfg.device)
+        on_cuda = self.device.startswith(("cuda", "mps"))
+        fmt = (cfg.format or "auto").lower()
+        if path.suffix == ".pt" and not on_cuda and fmt in ("auto", "openvino"):
+            ov = openvino_copy(path)
+            if not ov.exists() and fmt == "openvino":
+                from .weights import export
+
+                log.info("Exporting %s to OpenVINO (one-off, about a minute)", path.name)
+                ov = export(str(path), "openvino", self.imgsz)
+            if ov.exists() and (fmt == "openvino" or _has_openvino()):
+                path = ov
+        self.path = path
         self.conf = cfg.conf
         self.iou = cfg.iou
-        self.model = YOLO(str(path), task="detect")
+        if path.suffix == ".pt":
+            self.model = load_yolo(path)
+        else:
+            self.model = YOLO(str(path), task="detect")
         self.half = self.device.startswith("cuda") and path.suffix == ".pt"
         names = self.model.names or {}
         self.class_map = ClassMap.from_names(dict(names))

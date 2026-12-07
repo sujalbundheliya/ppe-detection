@@ -199,7 +199,7 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
                 if jpg is not None and jpg is not last:
                     last = jpg
                     yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-                time.sleep(0.05)
+                time.sleep(0.02)
                 if not m.running:
                     break
 

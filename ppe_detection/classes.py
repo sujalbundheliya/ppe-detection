@@ -15,12 +15,20 @@ ITEM_SYNONYMS: dict[str, set[str]] = {
     "helmet": {"hardhat", "hardhats", "helmet", "helmets", "safetyhelmet"},
     "vest": {"safetyvest", "vest", "vests", "reflectivevest", "hivis", "highvis", "safetyjacket"},
     "gloves": {"gloves", "glove", "safetygloves"},
-    "goggles": {"goggles", "goggle", "glasses", "glass", "safetyglasses", "eyeprotection"},
+    # Some models (SH17) call all eyewear "glasses", ordinary glasses included, so every eyewear
+    # box is double-checked by eyewear.py before it counts as safety goggles.
+    "goggles": {"goggles", "goggle", "glasses", "glass", "safetyglasses", "eyeprotection", "eyewear"},
     "mask": {"mask", "masks", "facemask", "respirator"},
     "harness": {"harness", "safetyharness"},
-    "boots": {"boots", "boot", "safetyboots", "safetyshoe", "safetyshoes", "shoes", "shoe"},
-    "ear_protection": {"earprotection", "earmuffs", "earmuff", "earplugs"},
+    # Not "shoes": SH17's "shoes" means any footwear, so it must not count as safety boots.
+    "boots": {"boots", "boot", "safetyboots", "safetyshoe", "safetyshoes"},
+    "ear_protection": {"earprotection", "earmuffs", "earmuff", "earmufs", "earplugs"},
 }
+# Classes that mean "this item is visibly missing" without a "no-" prefix: SH17's bare "hands".
+NEGATIVE_NAMES: dict[str, str] = {"hands": "gloves", "hand": "gloves", "barehands": "gloves", "barehand": "gloves"}
+# Body parts that show an item *could* be seen: a visible face with no eyewear means no goggles.
+# Items in ``ppe.require_visible`` are only judged when the part (or the item) is seen.
+PART_NAMES: dict[str, str] = {"face": "goggles", "head": "helmet"}
 PERSON_NAMES = {"person", "people", "worker", "workers", "human"}
 
 ITEM_LABELS = {
@@ -50,6 +58,7 @@ ITEM_REGIONS: dict[str, tuple[float, float]] = {
 POSITIVE = "positive"
 NEGATIVE = "negative"
 PERSON = "person"
+PART = "part"
 
 
 def normalise(name: str) -> str:
@@ -58,7 +67,7 @@ def normalise(name: str) -> str:
 
 @dataclass(frozen=True)
 class ClassRole:
-    role: str  # "person" | "positive" | "negative"
+    role: str  # "person" | "positive" | "negative" | "part"
     item: str | None = None
 
 
@@ -67,6 +76,10 @@ def role_for(name: str) -> ClassRole | None:
     key = normalise(name)
     if key in PERSON_NAMES:
         return ClassRole(PERSON)
+    if key in NEGATIVE_NAMES:
+        return ClassRole(NEGATIVE, NEGATIVE_NAMES[key])
+    if key in PART_NAMES:
+        return ClassRole(PART, PART_NAMES[key])
     for item, names in ITEM_SYNONYMS.items():
         if key in names:
             return ClassRole(POSITIVE, item)
@@ -100,7 +113,7 @@ class ClassMap:
         return any(r.role == PERSON for r in self.roles.values())
 
     def detectable_items(self) -> set[str]:
-        return {r.item for r in self.roles.values() if r.item}
+        return {r.item for r in self.roles.values() if r.item and r.role in (POSITIVE, NEGATIVE)}
 
     def items_with_negative(self) -> set[str]:
         return {r.item for r in self.roles.values() if r.role == NEGATIVE}

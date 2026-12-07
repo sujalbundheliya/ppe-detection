@@ -3,13 +3,19 @@
 
 model:
   # A file path, or one of the aliases from `python -m ppe_detection weights list`:
-  #   voxdroid-yolo26s  (default: helmet, vest, mask, person; fastest on CPU)
-  #   voxdroid-yolov8s  (same classes, older architecture)
-  #   safetyvision-v2   (13 classes incl. gloves, goggles, harness; 896 px, slower; untested here)
+  #   sh17-yolov8s      (default: person, helmet, vest, gloves, bare hands, eyewear, face ...)
+  #   sh17-yolov8n      (same classes, about 2x faster, less accurate)
+  #   sh17-yolov8m      (same classes, about 2x slower, slightly more accurate)
+  #   voxdroid-yolo26s  (helmet / no helmet, vest / no vest, mask, person; no gloves or goggles)
+  #   voxdroid-yolov8s  (same classes as voxdroid-yolo26s, older architecture)
+  #   safetyvision-v2   (13 classes incl. gloves, goggles, harness; 896 px; untested here)
   # "auto" uses the first of these that is already downloaded, in that order.
   weights: auto
   imgsz: null        # null = the model's own default (640; 896 for safetyvision-v2)
-  device: auto       # auto | cpu | cuda | cuda:0 | mps
+  device: auto       # auto | cpu | cuda | cuda:0 | mps | intel:gpu (OpenVINO on an Intel iGPU)
+  # auto: on a CPU, use the OpenVINO copy made by `python -m ppe_detection weights export`
+  # when it exists (2-3x faster on Intel CPUs). openvino: make that copy if missing. pt: never.
+  format: auto
   conf: 0.25         # raw detector floor; the per-role thresholds below decide what counts
   iou: 0.5
 
@@ -17,13 +23,25 @@ ppe:
   # Items every tracked person must wear. Choose from:
   # helmet, vest, gloves, goggles, mask, harness, boots, ear_protection.
   # Items the loaded model can't detect are skipped with a warning.
-  required: [helmet, vest]
+  required: [helmet, vest, gloves, goggles]
   thresholds:
     person: 0.35     # minimum confidence for a person box
     positive: 0.35   # e.g. "Hardhat" counts as worn at or above this
     negative: 0.40   # e.g. "NO-Hardhat" counts as missing at or above this
   # When neither the item nor its "NO-" class is seen on a person, treat it as missing.
   absent_counts_as_missing: true
+  # ...except these, which are judged only when the model sees the item, its "no" class or the
+  # body part it goes on (a face for goggles, bare hands for gloves). Without this, anyone seen
+  # from behind or with hands out of view would be flagged.
+  require_visible: [gloves, goggles]
+  # Second look at every eyewear box with CLIP (pretrained, no training), so ordinary glasses
+  # and sunglasses don't count as safety goggles. Downloads a 300 MB model on first use.
+  eyewear_check:
+    enabled: true
+    threshold: 0.6     # 0..1; higher = stricter about what counts as safety eyewear
+    crop_padding: 0.5
+    recheck_s: 1.0     # reuse the answer for the same person's eyewear for this long
+    weights: clip-b32
   min_person_height: 60          # pixels; smaller people are drawn but not judged
   # A "NO-Hardhat"-style box with no person around it gets a person box built around it,
   # so close-up shots where the person detector misses still produce violations.
@@ -54,7 +72,10 @@ live:
   # Put camera passwords in the PPE_LIVE_SOURCE environment variable, never in this file.
   source: "0"
   camera_name: "Camera 1"
-  sample_fps: 5
+  sample_fps: 10         # most analyses per second; a slow machine just does fewer
+  display_fps: 20        # the picture is redrawn this often with the latest boxes (0 = off)
+  capture_width: 1280    # asked of webcams (0 = camera default)
+  capture_height: 720
   autostart: false       # start the live monitor when the server starts
   loop_file: true        # replay a video file source when it ends
   webhook_url: null      # optional: POST each new violation as JSON (or PPE_WEBHOOK_URL)

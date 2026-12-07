@@ -10,7 +10,8 @@ outputs/
 *.avi
 *.mov
 *.mkv
-data/
+/data/
+/datasets/
 # Python
 __pycache__/
 *.py[cod]

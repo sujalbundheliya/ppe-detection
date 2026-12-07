@@ -75,19 +75,24 @@ def _cmd_serve(a) -> int:
 
 
 def _cmd_weights(a) -> int:
-    from .weights import DEFAULT, KNOWN, download, models_dir
+    from .weights import CLIP, DEFAULT, KNOWN, download, export, models_dir
 
     if a.action == "list":
-        for w in KNOWN.values():
+        for w in [*KNOWN.values(), CLIP]:
             have = (models_dir() / w.filename).exists()
             print(f"{'*' if have else ' '} {w.alias:18s} {w.imgsz:4d}px  {w.description}")
         print(f"\n* = downloaded into {models_dir()}")
         return 0
-    names = list(KNOWN) if a.all else (a.names or [DEFAULT])
+    if a.action == "export":
+        names = a.names or [DEFAULT]
+        for n in names:
+            print(f"{n}: {export(n, a.format, a.imgsz)}")
+        return 0
+    names = [*KNOWN, CLIP.alias] if a.all else (a.names or [DEFAULT, CLIP.alias])
     failed = 0
     for n in names:
-        if n not in KNOWN:
-            print(f"unknown weights '{n}'. Choose from: {', '.join(KNOWN)}", file=sys.stderr)
+        if n not in KNOWN and n != CLIP.alias:
+            print(f"unknown weights '{n}'. Choose from: {', '.join([*KNOWN, CLIP.alias])}", file=sys.stderr)
             return 2
         try:
             print(f"{n}: {download(n, force=a.force)}")
@@ -134,9 +139,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--live-source", help="start live monitoring on this source")
     s.set_defaults(fn=_cmd_serve)
 
-    w = sub.add_parser("weights", help="list or download pretrained weights")
-    w.add_argument("action", choices=["list", "download"])
+    w = sub.add_parser("weights", help="list, download or export pretrained weights")
+    w.add_argument("action", choices=["list", "download", "export"])
     w.add_argument("names", nargs="*")
+    w.add_argument("--format", default="openvino", choices=["openvino", "onnx"],
+                   help="export format (openvino is 2-3x faster on Intel CPUs)")
+    w.add_argument("--imgsz", type=int, help="export image size (default: the model's own)")
     w.add_argument("--all", action="store_true", help="download every known model")
     w.add_argument("--force", action="store_true")
     w.set_defaults(fn=_cmd_weights)

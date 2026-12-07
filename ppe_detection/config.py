@@ -16,6 +16,7 @@ class ModelConfig:
     weights: str = "auto"
     imgsz: int | None = None
     device: str = "auto"
+    format: str = "auto"  # auto | openvino | torch
     conf: float = 0.25
     iou: float = 0.5
 
@@ -28,12 +29,26 @@ class Thresholds:
 
 
 @dataclass
+class EyewearConfig:
+    enabled: bool = True
+    threshold: float = 0.6  # share of CLIP's vote that must go to "safety eyewear"
+    crop_padding: float = 0.5  # extra margin around the eyewear box, as a share of its size
+    recheck_s: float = 1.0  # reuse an answer for an overlapping box for this long
+    weights: str = "clip-b32"
+
+
+@dataclass
 class PPEConfig:
-    required: list[str] = field(default_factory=lambda: ["helmet", "vest"])
+    required: list[str] = field(default_factory=lambda: ["helmet", "vest", "gloves", "goggles"])
     thresholds: Thresholds = field(default_factory=Thresholds)
     absent_counts_as_missing: bool = True
+    # Items judged only when the model sees the item, its "no-" class, or the body part it goes on
+    # (a face for goggles, bare hands for gloves). A worker seen from behind isn't flagged for
+    # goggles just because their eyes aren't visible.
+    require_visible: list[str] = field(default_factory=lambda: ["gloves", "goggles"])
     min_person_height: int = 60
     orphan_negatives_as_people: bool = True
+    eyewear_check: EyewearConfig = field(default_factory=EyewearConfig)
 
 
 @dataclass
@@ -68,7 +83,10 @@ class VideoConfig:
 class LiveConfig:
     source: str = "0"
     camera_name: str = "Camera 1"
-    sample_fps: float = 5.0
+    sample_fps: float = 10.0  # analysis rate cap; the model runs as fast as it can up to this
+    display_fps: float = 20.0  # the picture is redrawn this often with the latest boxes
+    capture_width: int = 1280  # asked of webcams; 0 = the camera's default
+    capture_height: int = 720
     autostart: bool = False
     loop_file: bool = True
     webhook_url: str | None = None
@@ -137,4 +155,5 @@ def load_config(path: str | os.PathLike | None = None, env: dict | None = None) 
             setattr(getattr(cfg, section) if section else cfg, key, value)
     cfg.live.source = str(cfg.live.source)
     cfg.ppe.required = [str(x).strip().lower() for x in cfg.ppe.required]
+    cfg.ppe.require_visible = [str(x).strip().lower() for x in cfg.ppe.require_visible]
     return cfg

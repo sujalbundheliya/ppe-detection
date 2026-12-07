@@ -39,6 +39,7 @@ class ViolationEvent:
     closed: bool = False
     max_confidence: float = 0.0
     evidence: Evidence = field(default_factory=Evidence)
+    notes: dict[str, str] = field(default_factory=dict)  # item -> why, e.g. "ordinary glasses"
 
     @property
     def duration(self) -> float:
@@ -49,6 +50,7 @@ class ViolationEvent:
             "id": self.id,
             "track_id": self.track_id,
             "items": list(self.items),
+            "notes": dict(self.notes),
             "start_t": round(self.start_t, 2),
             "end_t": round(self.end_t, 2),
             "duration_s": round(self.duration, 2),
@@ -86,6 +88,7 @@ class Observation:
     missing: list[str]  # items currently missing for this person
     box: np.ndarray
     confidence: float  # strongest evidence for the missing items (or person confidence)
+    notes: dict[str, str] = field(default_factory=dict)  # item -> why, e.g. "ordinary glasses"
 
 
 class ViolationTracker:
@@ -179,6 +182,7 @@ class ViolationTracker:
                         source=self.source,
                         wall_start=self.wall_clock(start_t),
                     )
+                    ev.notes.update({i: n for i, n in obs.notes.items() if i in confirmed and n})
                     self._next_id += 1
                     st.event = ev
                     self.events.append(ev)
@@ -189,6 +193,8 @@ class ViolationTracker:
                     for i in confirmed:
                         if i not in ev.items:
                             ev.items.append(i)
+                        if obs.notes.get(i):
+                            ev.notes[i] = obs.notes[i]
                     ev.end_t = t
                     self._offer_evidence(ev, obs, t, frame_index, frame, annotated)
 

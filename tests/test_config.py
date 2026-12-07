@@ -24,7 +24,9 @@ def test_shipped_config_loads():
     from pathlib import Path
 
     cfg = load_config(Path(__file__).resolve().parents[1] / "configs" / "default.yaml", env={})
-    assert cfg.ppe.required == ["helmet", "vest"]
+    assert cfg.ppe.required == ["helmet", "vest", "gloves", "goggles"]
+    assert cfg.ppe.require_visible == ["gloves", "goggles"]
+    assert cfg.ppe.eyewear_check.enabled
 
 
 def test_stream_passwords_are_masked():
