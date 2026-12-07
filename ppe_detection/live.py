@@ -52,7 +52,7 @@ def _backends_for(source: str) -> list[int]:
     return [cv2.CAP_ANY]
 
 
-def open_capture(source: str, backend: int = cv2.CAP_ANY) -> cv2.VideoCapture:
+def open_capture(source: str, backend: int = cv2.CAP_ANY, size: tuple[int, int] | None = None) -> cv2.VideoCapture:
     src: int | str = int(source) if str(source).isdigit() else str(source)
     if isinstance(src, str) and "://" in src:
         # Without timeouts a dead IP camera can block open()/read() for 30 s or more.
@@ -65,10 +65,17 @@ def open_capture(source: str, backend: int = cv2.CAP_ANY) -> cv2.VideoCapture:
         cap = cv2.VideoCapture(src, backend)
     if cap.isOpened():
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # keep latency low: we only want the newest frame
+        if size and size[0] > 0 and size[1] > 0 and isinstance(src, int):
+            # Webcams often open at 640x480 by default; 720p looks better on a big screen and
+            # costs the model nothing (it resizes to its own input size anyway).
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
     return cap
 
 
-def connect(source: str, preferred: int | None = None) -> tuple[cv2.VideoCapture | None, int | None, str]:
+def connect(
+    source: str, preferred: int | None = None, size: tuple[int, int] | None = None
+) -> tuple[cv2.VideoCapture | None, int | None, str]:
     """Open the source and prove it works by reading one frame. Returns (cap, backend, error)."""
     backends = _backends_for(source)
     if preferred in backends:
@@ -77,7 +84,7 @@ def connect(source: str, preferred: int | None = None) -> tuple[cv2.VideoCapture
     errors = []
     for be in backends:
         try:
-            cap = open_capture(source, be)
+            cap = open_capture(source, be, size)
         except cv2.error as e:  # noqa: PERF203
             errors.append(f"{be}: {e}")
             continue
@@ -125,6 +132,7 @@ class LiveMonitor:
         self.error: str | None = None
         self.analysed = 0
         self.analysis_fps = 0.0
+        self.display_fps = 0.0
         self.reconnects = 0
         self.started_at: datetime | None = None
         self.run_dir: Path | None = None
@@ -156,7 +164,7 @@ class LiveMonitor:
             stop = threading.Event()
             self._stop = stop
             self.analysed = 0
-            self.analysis_fps = 0.0
+            self.analysis_fps = self.display_fps = 0.0
             self.reconnects = 0
             with self._lock:
                 self._frame = None
@@ -179,6 +187,9 @@ class LiveMonitor:
                 threading.Thread(target=self._read_loop, args=(stop,), name="ppe-reader", daemon=True),
                 threading.Thread(target=self._analyse_loop, args=(stop, self.pipeline), name="ppe-analyser", daemon=True),
             ]
+            if self.cfg.live.display_fps > 0:
+                self._threads.append(threading.Thread(
+                    target=self._display_loop, args=(stop, self.pipeline), name="ppe-display", daemon=True))
             for t in self._threads:
                 t.start()
             log.info("Live monitor started on %s", mask_source(self.source))
@@ -205,7 +216,7 @@ class LiveMonitor:
         with self._lock:
             self._frame = None
             self._jpeg = None
-        self.analysis_fps = 0.0
+        self.analysis_fps = self.display_fps = 0.0
         if self.state != "error":
             self.state = "stopped"
         if was_running:
@@ -224,6 +235,7 @@ class LiveMonitor:
             "error": self.error,
             "frames_analysed": self.analysed,
             "analysis_fps": round(self.analysis_fps, 2),
+            "display_fps": round(self.display_fps, 1),
             "frame_age_s": None if age is None else round(age, 1),
             "reconnects": self.reconnects,
             "started_at": self.started_at.isoformat(timespec="seconds") if self.started_at and self.running else None,
@@ -252,7 +264,7 @@ class LiveMonitor:
         source = self.source
         backend: int | None = None
         while not stop.is_set():
-            cap, be, err = connect(source, backend)
+            cap, be, err = connect(source, backend, (self.cfg.live.capture_width, self.cfg.live.capture_height))
             if stop.is_set():
                 if cap is not None:
                     cap.release()
@@ -320,10 +332,11 @@ class LiveMonitor:
             last_no = no
             t = started - self._t0
             try:
-                res = pipeline.process(frame, t, no, header=f"{self.cfg.live.camera_name}  {datetime.now():%H:%M:%S}")
-                ok, buf = cv2.imencode(".jpg", res.annotated, q)
-                if ok and not stop.is_set():
-                    self._jpeg = buf.tobytes()
+                res = pipeline.process(frame, t, no, header=self._header())
+                if self.cfg.live.display_fps <= 0:
+                    ok, buf = cv2.imencode(".jpg", res.annotated, q)
+                    if ok and not stop.is_set():
+                        self._jpeg = buf.tobytes()
                 self.analysed += 1
             except Exception as e:  # noqa: BLE001 - keep the monitor alive, show the error
                 log.exception("analysis failed")
@@ -332,6 +345,34 @@ class LiveMonitor:
             rate = 1.0 / max(took, period)
             self.analysis_fps = rate if self.analysis_fps == 0 else 0.7 * self.analysis_fps + 0.3 * rate
             stop.wait(max(0.0, period - took))
+
+    def _header(self) -> str:
+        return f"{self.cfg.live.camera_name}  {datetime.now():%H:%M:%S}"
+
+    def _display_loop(self, stop: threading.Event, pipeline: Pipeline) -> None:
+        """Redraw every new camera frame with the latest boxes, so the picture moves at camera
+        speed (up to display_fps) even when the model only manages a few analyses per second."""
+        period = 1.0 / max(1.0, float(self.cfg.live.display_fps))
+        q = [int(cv2.IMWRITE_JPEG_QUALITY), 80]
+        last_no = -1
+        shown, since = 0, time.monotonic()
+        while not stop.is_set():
+            started = time.monotonic()
+            with self._lock:
+                frame, no = self._frame, self._frame_no
+            if frame is not None and no != last_no and self.analysed > 0:
+                last_no = no
+                shown += 1
+                if started - since >= 2.0:
+                    self.display_fps = shown / (started - since)
+                    shown, since = 0, started
+                try:
+                    ok, buf = cv2.imencode(".jpg", pipeline.redraw(frame, header=self._header()), q)
+                    if ok and not stop.is_set():
+                        self._jpeg = buf.tobytes()
+                except Exception:  # noqa: BLE001 - drawing must never stop the monitor
+                    log.exception("drawing failed")
+            stop.wait(max(0.005, period - (time.monotonic() - started)))
 
     # -- alerts -----------------------------------------------------------------------------
     def _record(self, ev: ViolationEvent) -> dict:

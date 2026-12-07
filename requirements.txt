@@ -13,3 +13,5 @@ Jinja2==3.1.6
 PyYAML==6.0.4
 reportlab==5.1.2
 av==19.0.2
+# Fast CPU / Intel iGPU inference (used automatically when present; see README "Live demo on a laptop")
+openvino==2026.5.0

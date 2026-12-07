@@ -25,7 +25,9 @@ def report_rows(result) -> list[dict]:
     rows = []
     for e in result.events:
         d = e.to_dict()
-        d["items_label"] = ", ".join("No " + ITEM_LABELS.get(i, i).lower() for i in e.items)
+        d["items_label"] = ", ".join(
+            "No " + ITEM_LABELS.get(i, i).lower() + (f" ({e.notes[i]})" if e.notes.get(i) else "") for i in e.items
+        )
         d["video_time"] = f"{fmt_t(e.start_t)} to {fmt_t(e.end_t)}"
         d["evidence_time"] = fmt_t(e.evidence.t)
         d["full_rel"] = _rel(d["evidence_full"], result.out_dir)

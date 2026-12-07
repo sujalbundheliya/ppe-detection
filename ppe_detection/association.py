@@ -6,13 +6,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .classes import ITEM_REGIONS, NEGATIVE, PERSON, POSITIVE, ClassMap
+from .classes import ITEM_REGIONS, NEGATIVE, PART, PERSON, POSITIVE, ClassMap
 from .config import PPEConfig
 
 OK = "ok"
 MISSING = "missing"
 UNKNOWN = "unknown"  # neither the item nor its "NO-" class was seen
+NOT_VISIBLE = "not_visible"  # ...and not the body part it goes on either (require_visible items)
 TOO_SMALL = "too_small"
+ORDINARY_GLASSES = "ordinary glasses"
 
 
 @dataclass
@@ -20,6 +22,8 @@ class ItemObs:
     status: str
     pos_conf: float = 0.0
     neg_conf: float = 0.0
+    note: str = ""  # e.g. "ordinary glasses" when eyewear was seen but isn't safety eyewear
+    eyewear_score: float | None = None
 
 
 @dataclass
@@ -92,11 +96,19 @@ def associate(
     cfg: PPEConfig,
     required: list[str],
     frame_shape: tuple[int, int],
+    frame: np.ndarray | None = None,
+    eyewear=None,
+    t: float | None = None,
 ) -> list[PersonObs]:
-    """Group raw detections into people and judge each required item for each person."""
+    """Group raw detections into people and judge each required item for each person.
+
+    ``eyewear`` (an eyewear.EyewearChecker) double-checks every goggles box on ``frame``; eyewear
+    that looks like ordinary glasses or sunglasses counts as goggles *missing*.
+    """
     th = cfg.thresholds
     persons: list[PersonObs] = []
     ppe: list[tuple[np.ndarray, float, str, str]] = []  # box, conf, role, item
+    notes: dict[int, tuple[str, float]] = {}  # index in ppe -> (note, eyewear score)
 
     for box, c, cid in zip(xyxy, conf, class_id):
         role = class_map.roles.get(int(cid))
@@ -109,15 +121,34 @@ def associate(
             ppe.append((np.asarray(box, float), float(c), POSITIVE, role.item))
         elif role.role == NEGATIVE and c >= th.negative:
             ppe.append((np.asarray(box, float), float(c), NEGATIVE, role.item))
+        elif role.role == PART and c >= th.positive and role.item in required:
+            ppe.append((np.asarray(box, float), float(c), PART, role.item))
+
+    if eyewear is not None and frame is not None and "goggles" in required:
+        idx = [i for i, (_, _, k, it) in enumerate(ppe) if k == POSITIVE and it == "goggles"]
+        if idx:
+            scores = eyewear(frame, [ppe[i][0] for i in idx], now=t)
+            for i, sc in zip(idx, scores):
+                box, c, _, item = ppe[i]
+                if eyewear.is_safety(sc):
+                    notes[i] = ("", sc)
+                else:
+                    ppe[i] = (box, c, NEGATIVE, item)
+                    notes[i] = (ORDINARY_GLASSES, sc)
 
     # Assign each PPE box to the one person it fits best.
     assigned: list[list[tuple[float, str, str]]] = [[] for _ in persons]
+    person_notes: list[dict[str, tuple[str, float]]] = [{} for _ in persons]
     orphans: list[tuple[np.ndarray, float, str, str]] = []
-    for box, c, kind, item in ppe:
+    for k, (box, c, kind, item) in enumerate(ppe):
         scores = [_fits(p.box, box, item) for p in persons]
         best = int(np.argmax(scores)) if scores else -1
         if best >= 0 and scores[best] > 0:
             assigned[best].append((c, kind, item))
+            if k in notes:
+                prev = person_notes[best].get(item)
+                if prev is None or notes[k][1] > prev[1]:
+                    person_notes[best][item] = notes[k]
         elif kind == NEGATIVE:
             orphans.append((box, c, kind, item))
 
@@ -133,19 +164,27 @@ def associate(
                     PersonObs(box=_expand_to_person(box, item, frame_shape), conf=c, synthetic=True)
                 )
                 assigned.append([(c, kind, item)])
+                person_notes.append({})
 
-    for p, hits in zip(persons, assigned):
+    need_visible = set(cfg.require_visible)
+    for p, hits, pn in zip(persons, assigned, person_notes):
         p.judged = p.height >= cfg.min_person_height
         for item in required:
             pos = max((c for c, k, i in hits if i == item and k == POSITIVE), default=0.0)
             neg = max((c for c, k, i in hits if i == item and k == NEGATIVE), default=0.0)
+            part = any(i == item and k == PART for c, k, i in hits)
             if not p.judged:
                 status = TOO_SMALL
             elif neg > 0 and neg >= pos:
                 status = MISSING
             elif pos > 0:
                 status = OK
+            elif item in need_visible and not part:
+                status = NOT_VISIBLE
             else:
                 status = UNKNOWN
-            p.items[item] = ItemObs(status=status, pos_conf=pos, neg_conf=neg)
+            note, score = pn.get(item, ("", None))
+            if status != MISSING:
+                note = ""
+            p.items[item] = ItemObs(status=status, pos_conf=pos, neg_conf=neg, note=note, eyewear_score=score)
     return persons

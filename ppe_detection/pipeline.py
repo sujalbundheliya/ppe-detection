@@ -41,6 +41,27 @@ def make_tracker(cfg: Config, fps: float):
     )
 
 
+_EYEWEAR_CACHE: dict = {}
+
+
+def eyewear_checker(cfg: Config):
+    """The CLIP eyewear check, loaded once per process; None if switched off or unavailable."""
+    ec = cfg.ppe.eyewear_check
+    if not ec.enabled:
+        return None
+    key = (ec.weights, ec.threshold, ec.crop_padding, ec.recheck_s)
+    if key not in _EYEWEAR_CACHE:
+        from .eyewear import EyewearChecker
+
+        try:
+            _EYEWEAR_CACHE[key] = EyewearChecker.load(ec)
+        except Exception as e:  # noqa: BLE001 - run without the check rather than not at all
+            log.warning("Eyewear check unavailable (%s): any eyewear will count as safety goggles", e)
+            _EYEWEAR_CACHE[key] = None
+    base = _EYEWEAR_CACHE[key]
+    return None if base is None else base.fresh()  # shared model, own answer cache per stream
+
+
 class Pipeline:
     def __init__(
         self,
@@ -66,6 +87,7 @@ class Pipeline:
             log.warning("Model %s can't detect %s; not checking them", detector.name, self.skipped)
         if not cm.has_person:
             log.warning("Model %s has no person class; relying on 'NO-...' boxes only", detector.name)
+        self.eyewear = eyewear_checker(cfg) if "goggles" in self.required else None
         self.tracker = make_tracker(cfg, fps)
         self._user_open, self._user_close = on_open, on_close
         self.violations = ViolationTracker.from_config(
@@ -107,7 +129,7 @@ class Pipeline:
         raw = self.detector.detect(frame)
         persons = associate(
             raw.xyxy, raw.conf, raw.class_id, self.detector.class_map, self.cfg.ppe,
-            self.required, frame.shape[:2],
+            self.required, frame.shape[:2], frame=frame, eyewear=self.eyewear, t=t,
         )
         ids = [-1] * len(persons)
         if persons:
@@ -132,7 +154,8 @@ class Pipeline:
             missing = p.missing(absent)
             neg = [p.items[i].neg_conf for i in missing if p.items[i].neg_conf > 0]
             observations.append(
-                Observation(track_id=tid, missing=missing, box=p.box, confidence=max(neg) if neg else p.conf)
+                Observation(track_id=tid, missing=missing, box=p.box, confidence=max(neg) if neg else p.conf,
+                            notes={i: p.items[i].note for i in missing if p.items[i].note})
             )
 
         def render() -> np.ndarray:

@@ -20,7 +20,7 @@ import numpy as np
 import yaml
 
 from .association import MISSING, OK, associate
-from .classes import NEGATIVE, PERSON, POSITIVE, ClassMap
+from .classes import PART, PERSON, POSITIVE, ClassMap
 from .config import Config
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -29,6 +29,8 @@ IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 def role_key(role) -> str:
     if role.role == PERSON:
         return "person"
+    if role.role == PART:
+        return f"part_{role.item}"
     return role.item if role.role == POSITIVE else f"no_{role.item}"
 
 
@@ -108,7 +110,8 @@ def _role_thresholds(cfg: Config) -> dict[str, float]:
     return {"person": t.person, "positive": t.positive, "negative": t.negative}
 
 
-def evaluate(detector, samples: list[Sample], ds_map: ClassMap, cfg: Config, iou_thr: float = 0.5) -> dict:
+def evaluate(detector, samples: list[Sample], ds_map: ClassMap, cfg: Config, iou_thr: float = 0.5,
+             eyewear=None) -> dict:
     mmap = detector.class_map
     th = _role_thresholds(cfg)
     ds_roles = {cid: role_key(r) for cid, r in ds_map.roles.items()}
@@ -122,7 +125,7 @@ def evaluate(detector, samples: list[Sample], ds_map: ClassMap, cfg: Config, iou
     vio = {i: {"tp": 0, "fp": 0, "fn": 0, "tn": 0, "status_ok": 0, "status_n": 0} for i in items}
     times = []
 
-    for s in samples:
+    for n_img, s in enumerate(samples):
         frame = cv2.imread(str(s.image))
         t0 = time.perf_counter()
         raw = detector.detect(frame)
@@ -149,7 +152,8 @@ def evaluate(detector, samples: list[Sample], ds_map: ClassMap, cfg: Config, iou
         # -- violations, per worker: ground truth from the labels through the same matching rules
         gt_people = associate(s.xyxy, np.ones(len(s.cls)), s.cls, ds_map, _gt_ppe_cfg(cfg), items, frame.shape[:2])
         gt_people = [p for p in gt_people if not p.synthetic]
-        pred_people = associate(raw.xyxy, raw.conf, raw.class_id, mmap, cfg.ppe, items, frame.shape[:2])
+        pred_people = associate(raw.xyxy, raw.conf, raw.class_id, mmap, cfg.ppe, items, frame.shape[:2],
+                                frame=frame, eyewear=eyewear, t=1e6 * n_img)
         iou = iou_matrix(np.array([p.box for p in pred_people]).reshape(-1, 4),
                          np.array([p.box for p in gt_people]).reshape(-1, 4))
         order = np.argsort([-p.conf for p in pred_people])
@@ -196,7 +200,8 @@ def evaluate(detector, samples: list[Sample], ds_map: ClassMap, cfg: Config, iou
                       "status_accuracy": v["status_ok"] / v["status_n"] if v["status_n"] else float("nan")}
     aps = [d["ap50"] for d in out_det.values() if d["ap50"] == d["ap50"]]
     return {
-        "model": detector.name, "imgsz": detector.imgsz, "device": detector.device,
+        "model": detector.name + (" + eyewear check" if eyewear is not None and "goggles" in items else ""),
+        "imgsz": detector.imgsz, "device": detector.device,
         "images": len(samples),
         "ms_per_image": 1000 * float(np.mean(times[1:] or times)) if times else None,
         "map50": float(np.mean(aps)) if aps else float("nan"),
@@ -252,7 +257,9 @@ def main(a) -> int:
         for sz in (a.imgsz or [None]):
             cfg.model.weights, cfg.model.imgsz = w, sz
             det = Detector(cfg.model)
-            r = evaluate(det, samples, ds_map, cfg)
+            from .pipeline import eyewear_checker
+
+            r = evaluate(det, samples, ds_map, cfg, eyewear=eyewear_checker(cfg))
             results.append(r)
             print(f"{r['model']} @ {r['imgsz']}: mAP50 {_f(r['map50'])}, {r['ms_per_image']:.0f} ms/img, "
                   + ", ".join(f"{i} P/R {_f(v['precision'])}/{_f(v['recall'])}" for i, v in r["violations"].items()))

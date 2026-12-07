@@ -25,8 +25,12 @@ def _label(img: np.ndarray, text: str, x: int, y: int, color: tuple, scale: floa
     cv2.putText(img, text, (x + 3, y - base - 2), font, scale, WHITE, th, cv2.LINE_AA)
 
 
-def short_items(items: list[str]) -> str:
-    return ", ".join("no " + ITEM_LABELS.get(i, i).lower() for i in items)
+def short_items(items: list[str], person: PersonObs | None = None) -> str:
+    out = []
+    for i in items:
+        note = person.items[i].note if person is not None and i in person.items else ""
+        out.append("no " + ITEM_LABELS.get(i, i).lower() + (f" ({note})" if note else ""))
+    return ", ".join(out)
 
 
 def draw(
@@ -49,6 +53,8 @@ def draw(
         if role is None or role.role not in (POSITIVE, NEGATIVE):
             continue
         c = GREEN if role.role == POSITIVE else RED
+        if role.item == "goggles" and role.role == POSITIVE and _is_ordinary(box, people):
+            c = RED
         x1, y1, x2, y2 = map(int, box)
         cv2.rectangle(img, (x1, y1), (x2, y2), c, 1)
 
@@ -57,9 +63,9 @@ def draw(
         if not p.judged or tid < 0:
             color, text = GREY, ("too far" if not p.judged else "person")
         elif tid in open_tracks:
-            color, text = RED, f"T{tid} VIOLATION: {short_items(missing) or 'recent'}"
+            color, text = RED, f"T{tid} VIOLATION: {short_items(missing, p) or 'recent'}"
         elif missing:
-            color, text = ORANGE, f"T{tid} {short_items(missing)}"
+            color, text = ORANGE, f"T{tid} {short_items(missing, p)}"
         else:
             color, text = GREEN, f"T{tid} OK"
         x1, y1, x2, y2 = map(int, p.box)
@@ -69,6 +75,16 @@ def draw(
     if header:
         _label(img, header, 0, int(28 * scale + 8), (50, 50, 50), scale)
     return img
+
+
+def _is_ordinary(box: np.ndarray, people: list[tuple[PersonObs, int]]) -> bool:
+    """An eyewear box sitting on a person whose eyewear was judged ordinary glasses."""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    for p, _ in people:
+        it = p.items.get("goggles")
+        if it is not None and it.note and p.box[0] <= cx <= p.box[2] and p.box[1] <= cy <= p.box[3]:
+            return True
+    return False
 
 
 def highlight(img: np.ndarray, box: np.ndarray) -> np.ndarray:

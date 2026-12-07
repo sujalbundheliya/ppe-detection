@@ -33,7 +33,7 @@ def test_concurrent_starts_leave_one_reader(tmp_path):
         t.join()
     assert wait_for(lambda: m.state == "running")
     names = [t.name for t in threading.enumerate() if t.name.startswith("ppe-")]
-    assert sorted(names) == ["ppe-analyser", "ppe-reader"], names
+    assert sorted(names) == ["ppe-analyser", "ppe-display", "ppe-reader"], names  # one of each
     assert len(list((tmp_path / "out" / "live").iterdir())) == 1
     m.stop()
     assert not m.running and m.state == "stopped"

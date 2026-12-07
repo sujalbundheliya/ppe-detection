@@ -1,6 +1,7 @@
 """How much CPU/RAM one live stream needs: time the full pipeline on a video file.
 
-    python scripts/benchmark.py --video sample.mp4 --weights voxdroid-yolo26s voxdroid-yolov8s
+    python scripts/benchmark.py --video sample.mp4 --weights sh17-yolov8s sh17-yolov8n
+    python scripts/benchmark.py --video sample.mp4 --weights sh17-yolov8s --format pt --no-eyewear
 
 Each model runs in a fresh process so memory numbers don't mix. Reports milliseconds per
 analysed frame, the most frames per second one stream could be analysed at, CPU use while
@@ -21,7 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-def run_one(weights: str, imgsz: int | None, video: str, frames: int, device: str, q) -> None:
+def run_one(weights: str, imgsz: int | None, video: str, frames: int, device: str, q, fmt: str = "auto",
+            eyewear: bool = True) -> None:
     import cv2
     import numpy as np
 
@@ -31,6 +33,8 @@ def run_one(weights: str, imgsz: int | None, video: str, frames: int, device: st
 
     cfg = Config()
     cfg.model.weights, cfg.model.imgsz, cfg.model.device = weights, imgsz, device
+    cfg.model.format = fmt
+    cfg.ppe.eyewear_check.enabled = eyewear
     det = Detector(cfg.model)
     cap = cv2.VideoCapture(video)
     imgs = []
@@ -55,7 +59,7 @@ def run_one(weights: str, imgsz: int | None, video: str, frames: int, device: st
     cpu = time.process_time() - c0
     ms = 1000 * float(np.mean(times))
     q.put({
-        "model": det.name, "imgsz": det.imgsz, "device": det.device,
+        "model": det.name, "eyewear_check": pipe.eyewear is not None, "imgsz": det.imgsz, "device": det.device,
         "resolution": f"{imgs[0].shape[1]}x{imgs[0].shape[0]}",
         "ms_per_frame": round(ms, 1), "p95_ms": round(1000 * float(np.percentile(times, 95)), 1),
         "max_fps": round(1000 / ms, 1),
@@ -71,6 +75,8 @@ def main() -> int:
     p.add_argument("--imgsz", type=int, nargs="+", default=[None])
     p.add_argument("--frames", type=int, default=100)
     p.add_argument("--device", default="auto")
+    p.add_argument("--format", default="auto", help="auto, openvino or pt")
+    p.add_argument("--no-eyewear", action="store_true", help="skip the ordinary-glasses check")
     p.add_argument("--json")
     a = p.parse_args()
     ctx = mp.get_context("spawn")
@@ -78,13 +84,13 @@ def main() -> int:
     for w in a.weights:
         for sz in a.imgsz:
             q = ctx.Queue()
-            proc = ctx.Process(target=run_one, args=(w, sz, a.video, a.frames, a.device, q))
+            proc = ctx.Process(target=run_one, args=(w, sz, a.video, a.frames, a.device, q, a.format, not a.no_eyewear))
             proc.start()
             r = q.get()
             proc.join()
             r["cpu_cores"] = os.cpu_count()
             rows.append(r)
-            print(f"{r['model']:24s} {r['imgsz']:4d}px {r['device']:6s} {r['ms_per_frame']:7.1f} ms/frame "
+            print(f"{r['model']:30s} eye={'on' if r['eyewear_check'] else 'off'} {r['imgsz']:4d}px {r['device']:6s} {r['ms_per_frame']:7.1f} ms/frame "
                   f"(p95 {r['p95_ms']:.0f})  max {r['max_fps']:5.1f} fps  CPU {r['cpu_percent']}%  "
                   f"RAM {r['peak_rss_mb']} MB", flush=True)
     if a.json:
