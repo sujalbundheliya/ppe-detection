@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .config import load_config
+from .config import load_config, load_dotenv
 
 
 def _cmd_video(a) -> int:
@@ -169,4 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    loaded = load_dotenv()
+    if loaded:
+        logging.getLogger(__name__).info("loaded from .env: %s", ", ".join(loaded))
     return a.fn(a)

@@ -142,6 +142,30 @@ ENV_OVERRIDES = {
 }
 
 
+def load_dotenv(path: str | os.PathLike = ".env") -> list[str]:
+    """Copy KEY=VALUE lines from a .env file into os.environ. Variables already set win.
+
+    Returns the names it set. A missing file is not an error.
+    """
+    p = Path(path)
+    if not p.is_file():
+        return []
+    added = []
+    for line in p.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = value
+            added.append(key)
+    return added
+
+
 def load_config(path: str | os.PathLike | None = None, env: dict | None = None) -> Config:
     """Build a Config from defaults, then the YAML file (if any), then environment variables."""
     env = os.environ if env is None else env
