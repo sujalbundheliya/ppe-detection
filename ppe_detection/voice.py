@@ -80,6 +80,12 @@ class PersonView:
     area: float
     statuses: dict[str, str] = field(default_factory=dict)  # item -> "ok" / "missing" / ...
     judged: bool = True
+    missing: list[str] | None = None  # items counted as missing (None: those with status "missing")
+
+    def missing_now(self) -> list[str]:
+        if self.missing is not None:
+            return list(self.missing)
+        return [i for i, s in self.statuses.items() if s == "missing"]
 
 
 @dataclass
@@ -102,9 +108,12 @@ class Utterance:
 
 @dataclass
 class _Warned:
-    items: list[str]
+    items: list[str]  # every item named to this person so far
     lang: str
     seen_t: float
+    said_t: float = 0.0  # when the last sentence to this person was said
+    pending: list[str] = field(default_factory=list)  # missing items not named yet (beyond max_items)
+    notes: dict[str, str] = field(default_factory=dict)
     ok_since: float | None = None
     thanked: bool = False
 
@@ -170,7 +179,21 @@ class Announcer:
                 if w is None or w.thanked:
                     continue
                 w.seen_t = t
-                if all(p.statuses.get(i) == OK for i in w.items):
+                missing = p.missing_now()
+                # Items still to be named: drop the ones put on meanwhile, then name the next ones.
+                w.pending = [i for i in w.pending if p.statuses.get(i) != OK]
+                if (w.pending and p.track_id == self.largest and t - w.said_t >= self.cfg.followup_s):
+                    batch = w.pending[: max(1, int(self.cfg.max_items))]
+                    w.pending = w.pending[len(batch):]
+                    w.items += batch
+                    w.said_t = t
+                    w.ok_since = None
+                    clips = self._clips(batch, w.notes)
+                    self.by_track[(p.track_id, tuple(clips))] = t
+                    self._say("warning", w.lang, clips, batch, p.track_id)
+                    continue
+                # "Thank you, you are safe" only when every item named is on and nothing else is missing.
+                if not w.pending and not missing and all(p.statuses.get(i) == OK for i in w.items):
                     if w.ok_since is None:
                         w.ok_since = t
                     if t - w.ok_since >= self.cfg.thank_after_s:
@@ -186,16 +209,11 @@ class Announcer:
         with self._lock:
             if self.cfg.largest_person_only and self.largest is not None and track_id != self.largest:
                 return None
-            ordered = [i for i in self.cfg.priority if i in items and i in ITEM_CLIPS]
-            ordered += [i for i in ITEM_CLIPS if i in items and i not in ordered]
-            ordered = ordered[: max(1, int(self.cfg.max_items))]
+            everything = self._ordered(items)
+            ordered = everything[: max(1, int(self.cfg.max_items))]
             if not ordered:
                 return None
-            clips: list[str] = []
-            for i in ordered:
-                if i == "goggles" and notes.get("goggles") == ORDINARY_GLASSES:
-                    clips.append("glasses")
-                clips.append(i)
+            clips = self._clips(ordered, notes)
             key = tuple(clips)
             if t - self.by_track.get((track_id, key), -1e9) < self.cfg.track_cooldown_s:
                 return None
@@ -204,8 +222,35 @@ class Announcer:
             self.by_track[(track_id, key)] = t
             self.by_message[key] = t
             lang = self._next_language()
-            self.warned[track_id] = _Warned(items=ordered, lang=lang, seen_t=t)
+            self.warned[track_id] = _Warned(items=ordered, lang=lang, seen_t=t, said_t=t,
+                                            pending=everything[len(ordered):], notes=dict(notes))
             return self._say("warning", lang, clips, ordered, track_id)
+
+    def on_items_added(self, track_id: int, items: list[str], notes: dict[str, str], t: float) -> Utterance | None:
+        """An open violation found more missing items. A warned person hears them in a follow-up
+        sentence (see observe); someone not warned yet gets a first warning now."""
+        with self._lock:
+            w = self.warned.get(track_id)
+            if w is not None and not w.thanked:
+                new = [i for i in self._ordered(items) if i not in w.items and i not in w.pending]
+                w.pending = self._ordered(w.pending + new)
+                w.notes.update(notes)
+                w.ok_since = None
+                return None
+        return self.on_violation(track_id, items, notes, t)
+
+    def _ordered(self, items: list[str]) -> list[str]:
+        ordered = [i for i in self.cfg.priority if i in items and i in ITEM_CLIPS]
+        return ordered + [i for i in ITEM_CLIPS if i in items and i not in ordered]
+
+    @staticmethod
+    def _clips(items: list[str], notes: dict[str, str]) -> list[str]:
+        clips: list[str] = []
+        for i in items:
+            if i == "goggles" and notes.get("goggles") == ORDINARY_GLASSES:
+                clips.append("glasses")
+            clips.append(i)
+        return clips
 
 
 # -- playback ---------------------------------------------------------------------------------
@@ -284,8 +329,8 @@ class Speaker:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
-    def say(self, u: Utterance) -> None:
-        if self.muted:
+    def say(self, u: Utterance, force: bool = False) -> None:
+        if self.muted and not force:
             return
         with self._lock:
             try:
@@ -317,7 +362,7 @@ class Speaker:
                 u = self._q.get(timeout=5)
             except queue.Empty:
                 return
-            if self.muted:
+            if self.muted and u.kind != "test":
                 continue
             try:
                 path = self.file_for(u)
@@ -342,10 +387,17 @@ class VoiceAlerts:
         self.enabled = bool(cfg.enabled)
         self.speaker = speaker or Speaker(cfg, cache_dir)
         self.announcer = Announcer(cfg, self._emit)
+        self.on_said: Callable[[Utterance, bool], None] | None = None  # (sentence, played aloud?)
 
     def _emit(self, u: Utterance) -> None:
-        log.info("Voice (%s): %s", u.lang, u.text_en)
+        muted = self.speaker.muted
+        log.info("Voice (%s)%s: %s", u.lang, " [muted]" if muted else "", u.text_en)
         self.speaker.say(u)
+        if self.on_said is not None:
+            try:
+                self.on_said(u, not muted)
+            except Exception:  # noqa: BLE001 - logging must never stop the voice
+                log.exception("voice log failed")
 
     # live monitor hooks
     def observe(self, t: float, people: list[PersonView]) -> None:
@@ -356,8 +408,27 @@ class VoiceAlerts:
         if self.enabled:
             self.announcer.on_violation(track_id, items, notes, t)
 
+    def on_items_added(self, track_id: int, items: list[str], notes: dict[str, str], t: float) -> None:
+        if self.enabled:
+            self.announcer.on_items_added(track_id, items, notes, t)
+
     def reset(self) -> None:
         self.announcer.reset()
+
+    def test(self, language: str | None = None) -> Utterance:
+        """Say "Please wear your helmet" now, even when muted or switched off, to check the
+        speakers before visitors arrive. Shows on the banner; not written to the violation log."""
+        lang = language if language in PHRASES else (
+            self.announcer.language if self.announcer.language in PHRASES else self.announcer.languages[0])
+        with self.announcer._lock:
+            self.announcer._seq += 1
+            u = Utterance(kind="test", lang=lang, clips=["helmet"], items=[], track_id=-1,
+                          text=PHRASES[lang]["helmet"], text_en=PHRASES["en"]["helmet"],
+                          at=datetime.now().isoformat(timespec="seconds"), seq=self.announcer._seq)
+            self.announcer.last = u
+        log.info("Voice test (%s): %s", lang, u.text_en)
+        self.speaker.say(u, force=True)
+        return u
 
     # settings from the live page
     def update(self, enabled: bool | None = None, muted: bool | None = None, language: str | None = None) -> dict:

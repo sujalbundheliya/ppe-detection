@@ -32,7 +32,8 @@ class PersonObs:
     conf: float
     synthetic: bool = False  # built around an orphan "NO-..." box
     items: dict[str, ItemObs] = field(default_factory=dict)
-    judged: bool = True  # False if too small to judge
+    judged: bool = True  # False if too small, too faint or in an ignored zone
+    skip_reason: str = ""  # why not judged: "too far", "unsure", "ignored area"
 
     def missing(self, absent_counts: bool) -> list[str]:
         # A synthetic person's body is only guessed, so only an explicit "NO-..." box counts.
@@ -88,6 +89,34 @@ def _fits(person: np.ndarray, ppe: np.ndarray, item: str) -> float:
     return inter / area + 1e-3 / (1.0 + pw * ph / 1e4)
 
 
+def merge_people(persons: list[PersonObs], overlap: float) -> list[PersonObs]:
+    """Merge person boxes that are really one person: a box that lies mostly (``overlap`` of its
+    area) inside another. The merged box is their union, with the higher confidence."""
+    if overlap <= 0 or len(persons) < 2:
+        return persons
+    out: list[PersonObs] = []
+    for p in sorted(persons, key=lambda q: -q.conf):
+        for q in out:
+            a, b = p.box, q.box
+            inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+            small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+            if small > 0 and inter / small >= overlap:
+                q.box = np.array([min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])], float)
+                break
+        else:
+            out.append(p)
+    return out
+
+
+def in_zone(box: np.ndarray, zones: list, frame_shape: tuple[int, int]) -> bool:
+    """True if the box centre lies in one of the zones ([x1, y1, x2, y2] as shares of the frame)."""
+    if not zones:
+        return False
+    H, W = frame_shape
+    cx, cy = (box[0] + box[2]) / 2 / W, (box[1] + box[3]) / 2 / H
+    return any(len(z) == 4 and z[0] <= cx <= z[2] and z[1] <= cy <= z[3] for z in zones)
+
+
 def associate(
     xyxy: np.ndarray,
     conf: np.ndarray,
@@ -123,6 +152,8 @@ def associate(
             ppe.append((np.asarray(box, float), float(c), NEGATIVE, role.item))
         elif role.role == PART and c >= th.positive and role.item in required:
             ppe.append((np.asarray(box, float), float(c), PART, role.item))
+
+    persons = merge_people(persons, float(getattr(cfg, "merge_person_overlap", 0.0) or 0.0))
 
     if eyewear is not None and frame is not None and "goggles" in required:
         idx = [i for i, (_, _, k, it) in enumerate(ppe) if k == POSITIVE and it == "goggles"]
@@ -168,7 +199,12 @@ def associate(
 
     need_visible = set(cfg.require_visible)
     for p, hits, pn in zip(persons, assigned, person_notes):
-        p.judged = p.height >= cfg.min_person_height
+        if p.height < cfg.min_person_height:
+            p.judged, p.skip_reason = False, "too far"
+        elif not p.synthetic and p.conf < getattr(th, "person_judge", 0.0):
+            p.judged, p.skip_reason = False, "unsure"
+        elif in_zone(p.box, getattr(cfg, "ignore_zones", None) or [], frame_shape):
+            p.judged, p.skip_reason = False, "ignored area"
         for item in required:
             pos = max((c for c, k, i in hits if i == item and k == POSITIVE), default=0.0)
             neg = max((c for c, k, i in hits if i == item and k == NEGATIVE), default=0.0)

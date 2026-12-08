@@ -2,232 +2,414 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PPE Live</title>
-<link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/static/style.css">
+<title>Navi.AI · PPE Safety Monitor</title>
+<link rel="icon" type="image/png" href="/static/logo.png">
 <style>
-  /* Live-page styles live here so a cached style.css can never break this page. */
-  .lp main { max-width: 1320px; }
-  .lp .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
-  .lp .cam-title { display: flex; flex-direction: column; min-width: 0; }
-  .lp .cam-title b { font-size: 1.15rem; }
-  .lp .cam-title span { font-size: .85rem; }
-  .lp .toolbar .grow { flex: 1; }
-  .lp .src { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; }
-  .lp .src input { width: 240px; }
-  .lp .toolbar button { min-width: 84px; font-weight: 600; }
-  .lp button.stop { background: var(--red); }
-  .lp .toolbar button { transition: background .15s, color .15s, opacity .15s; }
-  .lp .toolbar button:not(:disabled):hover { filter: brightness(1.08); }
-  /* A disabled button turns grey and flat, so only the button you can press has colour. */
-  .lp .toolbar button:disabled { background: var(--line); color: var(--muted); opacity: 1; cursor: not-allowed; filter: none; }
-  .lp .src input:disabled { background: var(--card); color: var(--muted); cursor: not-allowed; }
-  .lp .pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px; border-radius: 999px;
-              font-size: .85rem; font-weight: 600; border: 1px solid var(--line); background: var(--bg); color: var(--muted); white-space: nowrap; }
-  .lp .pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-  .lp .pill.ok { color: var(--green); border-color: #b7dfc2; background: #e6f4ea; }
-  .lp .pill.ok i { animation: blink 1.4s infinite; }
-  .lp .pill.warn { color: #9a5b00; border-color: #f3d39b; background: #fff4e0; }
-  .lp .pill.err { color: var(--red); border-color: #f5c2c0; background: #fdecea; }
-  @keyframes blink { 50% { opacity: .25; } }
-  .lp #error { margin-top: 10px; padding: 8px 12px; border-radius: 6px; background: #fdecea; color: var(--red); font-size: .92rem; }
-  .lp #error[hidden] { display: none; }
+/* Navi.AI live monitor: light theme with Navisafe dark blue. Readable from across a hall.
+   Self-contained on purpose: a cached style.css can never break the booth screen. */
+:root {
+  --bg: #eef3f9; --surface: #ffffff; --soft: #f4f7fb; --line: #d5dfeb; --line2: #e6edf5;
+  --navy: #0b2a4f; --navy2: #123f73; --navy3: #1d5596;
+  --text: #0d2240; --muted: #5a6f8c; --dim: #8a9bb3;
+  --green: #16a05a; --green-bg: #e7f7ee; --green-line: #9fdcbb;
+  --red: #dc2626; --red-bg: #fdeeee; --red-line: #f3b0b0;
+  --amber: #c97c00; --amber-bg: #fff5e2; --amber-line: #f1cf8c;
+  --radius: 14px; --shadow: 0 1px 2px rgba(11,42,79,.06), 0 6px 20px rgba(11,42,79,.07);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text);
+  background: linear-gradient(180deg, #e4ecf6 0, var(--bg) 320px) fixed, var(--bg);
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+[hidden] { display: none !important; }
+.muted { color: var(--muted); }
 
-  .lp .detect { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-  .lp .detect-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
-  .lp .detect-head b { font-size: .95rem; }
-  .lp .detect-head .links { display: flex; gap: 10px; font-size: .85rem; }
-  .lp .detect-head .links a { cursor: pointer; }
-  .lp .checks { display: flex; flex-wrap: wrap; gap: 8px; }
-  .lp .check { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
-               border: 1px solid var(--line); background: var(--bg); font-size: .9rem; user-select: none; }
-  .lp .check input { margin: 0; accent-color: var(--accent); cursor: pointer; }
-  .lp .check:has(input:checked) { border-color: var(--accent); }
-  .lp .check.na { opacity: .5; cursor: not-allowed; }
-  .lp .check.na input { cursor: not-allowed; }
-  .lp .check small { color: var(--muted); font-size: .75rem; }
-  .lp #detectNote { font-size: .82rem; margin-top: 6px; min-height: 1em; }
-  .lp .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .lp .tile { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
-  .lp .tile small { display: block; color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
-  .lp .tile b { display: block; font-size: 1.35rem; margin-top: 2px; font-variant-numeric: tabular-nums; }
-  .lp .tile.alarm b { color: var(--red); }
-  .lp .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-  .lp .chip { font-size: .8rem; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+/* ---------- top bar: dark blue band ---------- */
+.top { display: flex; align-items: center; gap: 22px; padding: 12px 26px; color: #fff; position: sticky; top: 0; z-index: 5;
+       background: linear-gradient(90deg, var(--navy) 0%, var(--navy2) 100%); box-shadow: 0 2px 12px rgba(11,42,79,.25); }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand img { height: 46px; width: auto; filter: drop-shadow(0 2px 4px rgba(0,0,0,.25)); }
+.wordmark { font-size: 1.7rem; font-weight: 800; letter-spacing: .01em; line-height: 1; color: var(--navy); }
+.wordmark span { color: var(--green); }
+.top .wordmark { color: #fff; }
+.top .wordmark span { color: #4fd88f; }
+.tagline { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .18em; margin-top: 4px; font-weight: 600; }
+.top .tagline { color: #a9c3e2; }
+.top .spacer { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; font-weight: 700;
+        font-size: .82rem; letter-spacing: .06em; text-transform: uppercase; border: 1px solid rgba(255,255,255,.3); color: #cfe0f3; }
+.chip i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.chip.live { color: #fff; background: var(--red); border-color: var(--red); }
+.chip.live i { animation: blink 1.2s infinite; }
+.chip.busy { color: #1b1300; background: #ffc44d; border-color: #ffc44d; }
+.chip.err { color: #fff; background: #8b1c1c; border-color: #8b1c1c; }
+@keyframes blink { 50% { opacity: .2; } }
+.clock { text-align: right; font-variant-numeric: tabular-nums; }
+.clock b { display: block; font-size: 1.35rem; letter-spacing: .03em; white-space: nowrap; }
+.clock small { color: var(--muted); font-size: .78rem; }
+.top .clock small { color: #a9c3e2; }
+.nav { display: flex; gap: 6px; }
+.nav a { color: #cfe0f3; text-decoration: none; font-size: .88rem; padding: 6px 10px; border-radius: 8px; }
+.nav a:hover { color: #fff; background: rgba(255,255,255,.12); }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 10px; border: 1px solid var(--line);
+       background: var(--surface); color: var(--navy); font-weight: 600; transition: background .15s, border-color .15s; }
+.btn:hover:not(:disabled) { background: #eaf1fa; border-color: #b9cbe0; }
+.btn.primary { background: var(--navy2); border-color: var(--navy2); color: #fff; }
+.btn.primary:hover:not(:disabled) { background: var(--navy3); }
+.top .btn.primary { background: #fff; color: var(--navy); border-color: #fff; }
+.top .btn.primary:hover { background: #e3edf9; }
+.btn:disabled { opacity: .45; }
 
-  .lp .grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
-  @media (max-width: 960px) { .lp .grid { grid-template-columns: 1fr; } }
-  .lp .feed-wrap { position: relative; border-radius: 10px; overflow: hidden; background: #0b0d10; aspect-ratio: 16 / 9; }
-  .lp .feed-wrap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  .lp .feed-wrap img:not([src]) { visibility: hidden; }
-  .lp .badge { position: absolute; top: 12px; left: 12px; padding: 3px 10px; border-radius: 4px; font-size: .78rem; font-weight: 700;
-               letter-spacing: .06em; background: var(--red); color: #fff; }
-  .lp .badge[hidden], .lp .overlay[hidden] { display: none; }
-  .lp .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center;
-                 background: rgba(11,13,16,.8); color: #fff; font-size: 1.05rem; text-align: center; padding: 20px; }
-  .lp .spin { width: 32px; height: 32px; border-radius: 50%; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin 1s linear infinite; }
-  .lp .spin[hidden] { display: none; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .lp .hint { font-size: .88rem; margin-top: 12px; }
+/* ---------- layout ---------- */
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 20px; padding: 20px 26px 28px; max-width: 1800px; margin: 0 auto; }
+@media (max-width: 1100px) { .wrap { grid-template-columns: 1fr; } }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
+.card h3 { margin: 0 0 10px; font-size: .78rem; text-transform: uppercase; letter-spacing: .16em; color: var(--navy2); font-weight: 800;
+           display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
-  .lp .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; max-height: calc(100vh - 120px); }
-  .lp .panel-head { padding: 12px 14px 0; }
-  .lp .panel-head h3 { margin: 0 0 10px; display: flex; justify-content: space-between; align-items: baseline; }
-  .lp .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
-  .lp .tabs button { background: none; color: var(--muted); border-radius: 0; padding: 6px 10px; min-width: 0; font-weight: 600;
-                     border-bottom: 2px solid transparent; margin-bottom: -1px; }
-  .lp .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
-  .lp .list { overflow-y: auto; padding: 4px 14px 10px; }
-  .lp .empty { padding: 28px 8px; text-align: center; }
-  .lp .ev { display: grid; grid-template-columns: 76px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-  .lp .ev:last-child { border-bottom: none; }
-  .lp .ev img { width: 76px; height: 96px; object-fit: cover; border-radius: 6px; display: block; background: #0b0d10; }
-  .lp .ev .noimg { width: 76px; height: 96px; border-radius: 6px; background: var(--line); }
-  .lp .ev-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-  .lp .ev-top b { font-size: .95rem; }
-  .lp .status { font-size: .75rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
-  .lp .status.live { background: #fdecea; color: var(--red); }
-  .lp .status.done { background: #e6f4ea; color: var(--green); }
-  .lp .missing { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
-  .lp .missing span { font-size: .78rem; font-weight: 600; padding: 1px 8px; border-radius: 4px; background: #fdecea; color: var(--red); }
-  .lp .meta { font-size: .82rem; }
-  /* Voice alerts: switch, mute, language, and the banner over the picture for the TV. */
-  .lp .voice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-  .lp .voice b { font-size: .95rem; margin-right: 4px; }
-  .lp .voice select { padding: 4px 8px; }
-  .lp .voice button { min-width: 0; padding: 5px 12px; font-weight: 600; }
-  .lp .voice button.off { background: var(--line); color: var(--fg); }
-  .lp #voiceNote { font-size: .82rem; flex-basis: 100%; min-height: 1em; }
-  .lp #voiceNote.bad { color: var(--red); }
-  .lp .say { position: absolute; left: 4%; right: 4%; bottom: 5%; padding: 14px 22px; border-radius: 12px; text-align: center;
-             background: rgba(200, 30, 30, .92); color: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.45);
-             font-family: "Nirmala UI", "Noto Sans Gujarati", "Noto Sans Devanagari", system-ui, sans-serif;
-             transition: opacity .3s; pointer-events: none; }
-  .lp .say.clear { background: rgba(20, 140, 60, .92); }
-  .lp .say.gone { opacity: 0; }
-  .lp .say b { display: block; font-size: clamp(1.3rem, 3.4vw, 3rem); line-height: 1.25; }
-  .lp .say span { display: block; font-size: clamp(.9rem, 1.7vw, 1.5rem); opacity: .9; margin-top: 4px; }
-  .lp .say span:empty { display: none; }
-  .lp .fs { position: absolute; top: 10px; right: 10px; min-width: 0; padding: 4px 10px; font-size: .8rem; background: rgba(0,0,0,.5); color: #fff; }
-  .lp .feed-wrap:fullscreen { border-radius: 0; aspect-ratio: auto; }
-  @media (prefers-color-scheme: dark) {
-    .lp .pill.ok, .lp .status.done { background: #17301d; border-color: #275c33; }
-    .lp .pill.warn { background: #3a2c10; border-color: #6b5220; color: #f0b44a; }
-    .lp .pill.err, .lp #error, .lp .status.live, .lp .missing span { background: #3a1716; border-color: #6b2a28; }
-  }
+/* ---------- camera stage (stays dark: it's a video) ---------- */
+.stage { position: relative; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; background: #071a31;
+         border: 3px solid var(--navy); box-shadow: var(--shadow); transition: border-color .3s, box-shadow .3s; }
+.stage.safe { border-color: var(--green); box-shadow: 0 0 0 4px rgba(22,160,90,.18), var(--shadow); }
+.stage.alarm { border-color: var(--red); animation: alarm 1.4s ease-in-out infinite; }
+@keyframes alarm { 0%,100% { box-shadow: 0 0 0 3px rgba(220,38,38,.18), var(--shadow); }
+                   50% { box-shadow: 0 0 0 9px rgba(220,38,38,.28), var(--shadow); } }
+.stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.stage img:not([src]) { visibility: hidden; }
+.stage .tag { position: absolute; top: 14px; right: 14px; display: flex; gap: 8px; }  /* the camera's own clock is top-left */
+.stage .tag span { padding: 5px 12px; border-radius: 8px; font-size: .8rem; font-weight: 800; letter-spacing: .08em; color: #fff;
+                   background: rgba(11,42,79,.85); }
+.stage .tag .rec { background: var(--red); }
+.stage .tag .rec::before { content: "● "; animation: blink 1.2s infinite; }
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 18px; align-items: center; justify-content: center;
+           text-align: center; padding: 24px; color: #fff; background: radial-gradient(circle at 50% 40%, #174a82, #0b2a4f 70%); }
+.overlay img { height: 110px; }
+.overlay p { margin: 0; font-size: 1.25rem; color: #cfe0f3; max-width: 30ch; }
+.overlay p b { color: #fff; }
+.spin { width: 38px; height: 38px; border-radius: 50%; border: 4px solid rgba(255,255,255,.25); border-top-color: #4fd88f; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+/* The sentence just spoken, big enough to read from the back of the stand. */
+.say { position: absolute; left: 4%; right: 4%; bottom: 5%; padding: 16px 26px; border-radius: 16px; text-align: center;
+       background: rgba(200,30,30,.95); color: #fff; box-shadow: 0 10px 34px rgba(0,0,0,.45);
+       font-family: "Nirmala UI", "Noto Sans Gujarati", "Noto Sans Devanagari", "Segoe UI", sans-serif;
+       transition: opacity .35s, transform .35s; pointer-events: none; }
+.say.clear { background: rgba(18,140,76,.96); }
+.say.test { background: rgba(11,42,79,.95); }
+.say.gone { opacity: 0; transform: translateY(14px); }
+.say b { display: block; font-size: clamp(1.4rem, 3.3vw, 3.4rem); line-height: 1.25; }
+.say span { display: block; font-size: clamp(.95rem, 1.6vw, 1.6rem); opacity: .92; margin-top: 4px; }
+.say span:empty { display: none; }
+
+/* ---------- verdict + checklist ---------- */
+.verdict { display: flex; align-items: center; gap: 16px; padding: 18px; border-radius: var(--radius); border: 1px solid var(--line);
+           background: var(--surface); box-shadow: var(--shadow); transition: background .3s, border-color .3s; }
+.verdict .icon { flex: none; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-size: 2rem; font-weight: 900;
+                 background: #e3ebf5; color: var(--navy2); }
+.verdict b { display: block; font-size: 1.7rem; font-weight: 800; letter-spacing: .01em; line-height: 1.1; color: var(--navy); }
+.verdict small { display: block; color: var(--muted); font-size: .95rem; margin-top: 4px; }
+.verdict.safe { background: var(--green-bg); border-color: var(--green-line); }
+.verdict.safe .icon { background: var(--green); color: #fff; }
+.verdict.safe b { color: #0d7a42; }
+.verdict.alarm { background: var(--red-bg); border-color: var(--red-line); }
+.verdict.alarm .icon { background: var(--red); color: #fff; animation: pulse 1.2s infinite; }
+.verdict.alarm b { color: #b91c1c; }
+.verdict.check { background: var(--amber-bg); border-color: var(--amber-line); }
+.verdict.check .icon { background: #f0a313; color: #fff; }
+.verdict.check b { color: #a35f00; }
+@keyframes pulse { 50% { transform: scale(1.08); } }
+.checklist { display: grid; gap: 8px; margin-top: 12px; }
+.item { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px;
+        background: var(--surface); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(11,42,79,.05);
+        transition: background .25s, border-color .25s, opacity .25s; }
+.item .em { font-size: 1.65rem; text-align: center; }
+.item .nm { font-weight: 600; font-size: 1.05rem; color: var(--navy); }
+.item .nm small { display: block; color: var(--muted); font-weight: 400; font-size: .8rem; }
+.item .st { font-weight: 800; font-size: .78rem; letter-spacing: .1em; text-transform: uppercase; padding: 5px 11px; border-radius: 999px;
+            background: #e9eff6; color: var(--muted); min-width: 92px; text-align: center; }
+.item.ok { border-color: var(--green-line); background: #f6fcf8; }
+.item.ok .st { background: var(--green); color: #fff; }
+.item.bad { border-color: var(--red-line); background: #fff6f6; }
+.item.bad .st { background: var(--red); color: #fff; }
+.item.unseen .st { background: var(--amber-bg); color: #a35f00; }
+.item.off { opacity: .45; }
+
+/* ---------- violations ---------- */
+.tabs { display: flex; gap: 4px; }
+.tabs button { background: none; border: 1px solid transparent; color: var(--muted); padding: 3px 10px; border-radius: 999px; font-size: .78rem;
+               font-weight: 700; letter-spacing: .04em; text-transform: none; }
+.tabs button.on { color: #fff; background: var(--navy2); }
+.list { display: flex; flex-direction: column; max-height: 560px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.list { scrollbar-width: thin; scrollbar-color: #9fb3cc transparent; }
+.list::-webkit-scrollbar { width: 8px; }
+.list::-webkit-scrollbar-thumb { background: #9fb3cc; border-radius: 8px; }
+.list::-webkit-scrollbar-thumb:hover { background: var(--navy3); }
+.list::-webkit-scrollbar-track { background: transparent; }
+.empty { padding: 26px 8px; text-align: center; color: var(--muted); }
+.ev { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line2); }
+.ev.new { animation: slidein .4s ease; }
+.ev:last-child { border-bottom: none; }
+@keyframes slidein { from { opacity: 0; transform: translateX(14px); } }
+.ev img, .ev .noimg { width: 64px; height: 80px; object-fit: cover; border-radius: 8px; display: block; background: #dfe7f1; }
+.ev-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.ev-top b { font-size: .95rem; color: var(--navy); }
+.status { font-size: .68rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.status.live { background: var(--red); color: #fff; }
+.status.done { background: var(--green-bg); color: #0d7a42; border: 1px solid var(--green-line); }
+.miss { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+.miss span { font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; background: var(--red-bg); color: #b91c1c; }
+.meta { font-size: .78rem; color: var(--muted); }
+
+/* ---------- control dock ---------- */
+.dock { display: grid; grid-template-columns: 1.1fr 1fr 1.25fr; gap: 16px; margin-top: 20px; }
+@media (max-width: 1300px) { .dock { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 760px) { .dock { grid-template-columns: 1fr; } }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line2); }
+.row:last-child { border-bottom: none; }
+.row .lbl { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.row .lbl .em { font-size: 1.4rem; width: 30px; text-align: center; }
+.row .lbl b { display: block; font-weight: 600; color: var(--navy); }
+.row .lbl small { display: block; color: var(--muted); font-size: .8rem; }
+.note { font-size: .82rem; color: var(--muted); margin-top: 8px; min-height: 1.1em; }
+.note.bad { color: var(--red); }
+.field { display: flex; gap: 8px; margin-top: 6px; }
+.field input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--text); }
+.field input:focus { outline: 2px solid var(--navy3); outline-offset: 0; background: #fff; }
+.field input:disabled { opacity: .6; }
+.error { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--red-bg); border: 1px solid var(--red-line); color: #b91c1c; font-size: .9rem; }
+
+/* The switch: a coloured track with the word ON or OFF in it, so its state reads at a glance. */
+.sw { position: relative; flex: none; display: inline-flex; align-items: center; width: 92px; height: 38px; padding: 0; border-radius: 999px;
+      border: 2px solid #b8c7d9; background: #dbe4ef; transition: background .2s, border-color .2s, opacity .2s; }
+.sw .knob { position: absolute; top: 3px; left: 3px; width: 28px; height: 28px; border-radius: 50%; background: #fff;
+            box-shadow: 0 2px 5px rgba(11,42,79,.3); transition: left .2s; }
+.sw .state { position: absolute; right: 13px; font-size: .82rem; font-weight: 900; letter-spacing: .08em; color: #5a6f8c; }
+.sw.on { background: var(--green); border-color: #12854a; }
+.sw.on .knob { left: 57px; }
+.sw.on .state { right: auto; left: 13px; color: #fff; }
+.sw:disabled { opacity: .45; }
+.sw:focus-visible, .seg button:focus-visible, .btn:focus-visible { outline: 3px solid var(--navy3); outline-offset: 2px; }
+.sw.big { width: 112px; height: 46px; }
+.sw.big .knob { width: 36px; height: 36px; }
+.sw.big.on .knob { left: 69px; }
+.sw.big .state { font-size: .95rem; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 12px; background: var(--soft); border: 1px solid var(--line); }
+.seg button { border: none; background: none; padding: 7px 12px; border-radius: 9px; font-weight: 600; color: var(--navy2);
+              font-family: "Nirmala UI", "Segoe UI", sans-serif; }
+.seg button:hover:not(:disabled):not(.on) { background: #e3ebf5; }
+.seg button.on { background: var(--navy2); color: #fff; }
+.seg button.on::before { content: "✓ "; }
+.seg button:disabled { opacity: .45; }
+
+/* ---------- TV mode: the camera and the verdict, nothing to click ---------- */
+.tvbrand { display: none; }
+.exit-tv { display: none; }
+.perf { font-size: .8rem; color: var(--dim); }
+body.tv { overflow: hidden; }
+body.tv .top, body.tv .dock, body.tv .opsonly { display: none !important; }
+body.tv .wrap { max-width: none; height: 100vh; padding: 18px; gap: 18px; grid-template-columns: minmax(0, 1fr) clamp(340px, 27vw, 560px); }
+body.tv .stage { aspect-ratio: auto; height: calc(100vh - 36px); }
+body.tv .side { height: calc(100vh - 36px); overflow: hidden; gap: 14px; }
+body.tv .tvbrand { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: var(--radius); color: #fff;
+                   background: linear-gradient(90deg, var(--navy), var(--navy2)); box-shadow: var(--shadow); }
+body.tv .tvbrand .wordmark { color: #fff; font-size: clamp(1.8rem, 2.4vw, 2.8rem); }
+body.tv .tvbrand .wordmark span { color: #4fd88f; }
+body.tv .tvbrand .tagline, body.tv .tvbrand .clock small { color: #a9c3e2; }
+body.tv .tvbrand img { height: clamp(48px, 4.6vw, 80px); }
+body.tv .tvbrand .clock { margin-left: auto; }
+body.tv .tvbrand .clock b { font-size: clamp(1.2rem, 1.6vw, 2.1rem); }
+body.tv .verdict { padding: clamp(16px, 1.4vw, 26px); }
+body.tv .verdict b { font-size: clamp(1.8rem, 2.5vw, 3rem); }
+body.tv .verdict small { font-size: clamp(.95rem, 1.1vw, 1.3rem); }
+body.tv .verdict .icon { width: clamp(64px, 5vw, 96px); height: clamp(64px, 5vw, 96px); font-size: clamp(2rem, 2.6vw, 3rem); }
+body.tv .checklist { gap: clamp(8px, .7vw, 12px); }
+body.tv .item { padding: clamp(10px, 1vw, 18px) 14px; }
+body.tv .item .em { font-size: clamp(1.7rem, 2.1vw, 2.6rem); }
+body.tv .item .nm { font-size: clamp(1.1rem, 1.35vw, 1.6rem); }
+body.tv .item .st { font-size: clamp(.78rem, .8vw, 1rem); min-width: clamp(92px, 7vw, 130px); }
+body.tv .events { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body.tv .events .list { max-height: none; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+body.tv .events .tabs { display: none; }
+body.tv .exit-tv { position: fixed; right: 18px; bottom: 18px; z-index: 9; opacity: 0; transition: opacity .3s; display: inline-flex; }
+body.tv.mouse .exit-tv { opacity: 1; }
+body.tv:not(.mouse) { cursor: none; }
 </style>
 </head>
-<body class="lp">
-<header><b>PPE Detection</b><a href="/">Recorded video</a><a href="/webcam">Webcam</a><a class="on" href="/live">Camera stream</a></header>
-<main>
-  <div class="card">
-    <div class="toolbar">
-      <div class="cam-title"><b id="camName">Camera</b><span id="camSrc" class="muted">Source: server default</span></div>
-      <span id="pill" class="pill"><i></i><span>Stopped</span></span>
-      <div class="grow"></div>
-      <label class="src">Camera source
-        <input id="source" type="text" placeholder="server default" spellcheck="false" autocomplete="off"
-               title="Webcam number (0, 1, ...) or an RTSP/HTTP address. Leave empty for the server's PPE_LIVE_SOURCE.">
-      </label>
-      <button id="start">Start</button>
-      <button id="stop" class="stop" disabled>Stop</button>
-    </div>
-    <div id="error" hidden></div>
-    <div class="detect">
-      <div class="detect-head"><b>What to detect</b>
-        <span class="links"><a id="allItems">Select all</a><a id="noItems">Clear</a></span></div>
-      <div id="checks" class="checks"></div>
-      <div id="detectNote" class="muted"></div>
-    </div>
-    <div class="voice">
-      <b>Voice alerts</b>
-      <button id="voiceOn" class="off" title="Speak a warning to the person in front of the camera">Off</button>
-      <button id="voiceMute" class="off" title="Keep the banner on the screen but stay silent">Sound on</button>
-      <label class="muted">Language
-        <select id="voiceLang">
-          <option value="rotate">Take turns</option><option value="gu">ગુજરાતી</option><option value="hi">हिन्दी</option><option value="en">English</option>
-        </select>
-      </label>
-      <span id="voiceNote" class="muted"></span>
-    </div>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="/static/logo.png" alt="Navisafe">
+    <div><div class="wordmark">Navi<span>.AI</span></div><div class="tagline">PPE Safety Monitor</div></div>
   </div>
+  <span id="chip" class="chip"><i></i><span>Stopped</span></span>
+  <div class="spacer"></div>
+  <nav class="nav"><a href="/">Recorded video</a><a href="/webcam">Browser webcam</a></nav>
+  <button id="tvBtn" class="btn primary" title="Full-screen layout for the TV (key F)">⛶&nbsp; TV mode</button>
+  <div class="clock"><b class="clockT">--:--:--</b><small class="clockD"></small></div>
+</header>
 
-  <div class="tiles">
-    <div class="tile"><small>Speed</small><b id="tFps">–</b></div>
-    <div class="tile"><small>Frames checked</small><b id="tFrames">–</b></div>
-    <div class="tile"><small>Running for</small><b id="tUptime">–</b></div>
-    <div class="tile" id="tileOngoing"><small>Ongoing violations</small><b id="tOngoing">0</b></div>
-    <div class="tile"><small>Total this run</small><b id="tTotal">0</b></div>
-    <div class="tile"><small>Checking</small><div id="chips" class="chips muted">–</div></div>
-  </div>
-
-  <div class="grid">
-    <div>
-      <div class="feed-wrap">
-        <img id="feed" alt="Live camera with detections">
-        <span id="badge" class="badge" hidden>● LIVE</span>
-        <div id="say" class="say gone"><b id="sayText"></b><span id="sayEn"></span></div>
-        <button id="fs" class="fs" title="Show the picture on the whole screen (Esc to leave)">Full screen</button>
-        <div id="overlay" class="overlay"><div id="spin" class="spin" hidden></div><span id="ovText">Stopped. Press Start to watch the camera.</span></div>
+<div class="wrap">
+  <section>
+    <div id="stage" class="stage">
+      <img id="feed" alt="Live camera with detections">
+      <div class="tag" id="tag" hidden><span class="rec">LIVE</span><span id="camTag">Camera</span></div>
+      <div id="say" class="say gone"><b id="sayText"></b><span id="sayEn"></span></div>
+      <div id="overlay" class="overlay">
+        <img src="/static/logo.png" alt="">
+        <div id="spin" class="spin" hidden></div>
+        <p id="ovText">Monitoring is off. Switch on <b>Camera monitoring</b> to start.</p>
       </div>
-      <p class="muted hint">Leave Camera source empty to use the server's configured camera. A webcam works with one program at a time, so close the Webcam tab and other camera apps first.</p>
     </div>
-    <div class="panel">
-      <div class="panel-head">
-        <h3>Violations <span id="counts" class="muted" style="font-size:.85rem;font-weight:400"></span></h3>
-        <div class="tabs">
-          <button data-f="all" class="on">All</button><button data-f="open">Ongoing</button><button data-f="closed">Resolved</button>
+
+    <div class="dock">
+      <div class="card">
+        <h3>Camera</h3>
+        <div class="row">
+          <div class="lbl"><span class="em">📹</span><div><b>Camera monitoring</b><small id="monState">Off</small></div></div>
+          <button id="swMonitor" class="sw big" role="switch" aria-checked="false" aria-label="Camera monitoring"><span class="knob"></span><span class="state">OFF</span></button>
         </div>
+        <div class="row" style="display:block">
+          <div class="lbl"><div><b id="camName">Camera</b><small id="camSrc">Source: server default</small></div></div>
+          <div class="field">
+            <input id="source" type="text" placeholder="server default" spellcheck="false" autocomplete="off"
+                   title="Leave empty for the configured CCTV camera. Or a webcam number (0, 1...) or an RTSP address.">
+          </div>
+          <div class="note">Leave empty to use the configured CCTV camera.</div>
+        </div>
+        <div id="error" class="error" hidden></div>
       </div>
-      <div id="alerts" class="list"><div class="empty muted">None yet.</div></div>
+
+      <div class="card">
+        <h3>PPE checks <span class="seg" style="padding:2px"><button id="allItems" type="button">All on</button><button id="noItems" type="button">All off</button></span></h3>
+        <div id="checks"></div>
+        <div id="detectNote" class="note"></div>
+      </div>
+
+      <div class="card">
+        <h3>Voice alerts</h3>
+        <div class="row">
+          <div class="lbl"><span class="em">🗣️</span><div><b>Spoken warnings</b><small>Tell the visitor what is missing</small></div></div>
+          <button id="swVoice" class="sw" role="switch" aria-checked="false" aria-label="Spoken warnings"><span class="knob"></span><span class="state">OFF</span></button>
+        </div>
+        <div class="row">
+          <div class="lbl"><span class="em" id="soundIcon">🔊</span><div><b>Sound</b><small id="soundSub">Play through the speakers</small></div></div>
+          <button id="swSound" class="sw" role="switch" aria-checked="false" aria-label="Sound"><span class="knob"></span><span class="state">OFF</span></button>
+        </div>
+        <div class="row" style="flex-wrap:wrap">
+          <div class="lbl"><span class="em">🌐</span><div><b>Language</b></div></div>
+          <div class="seg" id="langs">
+            <button data-lang="rotate">All 3 in turn</button><button data-lang="gu">ગુજરાતી</button><button data-lang="hi">हिन्दी</button><button data-lang="en">English</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="lbl"><span class="em">🔈</span><div><b>Speaker check</b><small>Plays "Please wear your helmet"</small></div></div>
+          <button id="testVoice" class="btn">▶&nbsp; Test voice</button>
+        </div>
+        <div id="voiceNote" class="note"></div>
+      </div>
     </div>
-  </div>
-</main>
+  </section>
+
+  <aside class="side">
+    <div class="tvbrand">
+      <img src="/static/logo.png" alt="Navisafe">
+      <div><div class="wordmark">Navi<span>.AI</span></div><div class="tagline">PPE Safety Monitor</div></div>
+      <div class="clock"><b class="clockT">--:--:--</b><small class="clockD"></small></div>
+    </div>
+
+    <div>
+      <div id="verdict" class="verdict"><div class="icon" id="vIcon">–</div><div><b id="vText">Monitoring off</b><small id="vSub">Switch on camera monitoring</small></div></div>
+      <div id="checklist" class="checklist"></div>
+    </div>
+
+    <div class="card events">
+      <h3>Recent violations
+        <span class="tabs"><button data-f="all" class="on">All</button><button data-f="open">Ongoing</button><button data-f="closed">Resolved</button></span></h3>
+      <div id="alerts" class="list"><div class="empty">None yet.</div></div>
+    </div>
+    <div class="perf opsonly" id="perf"></div>
+  </aside>
+</div>
+<button id="exitTv" class="btn exit-tv">✕&nbsp; Exit TV mode</button>
+
 <script>
 const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const LABEL = {helmet:"Helmet", vest:"Safety vest", gloves:"Gloves", goggles:"Glasses", mask:"Mask", harness:"Harness", boots:"Safety boots", ear_protection:"Ear protection"};
-const label = i => LABEL[i] || i;
+const ITEMS = [
+  {k: "helmet",  name: "Helmet",         icon: "🪖"},
+  {k: "vest",    name: "Safety vest",    icon: "🦺"},
+  {k: "gloves",  name: "Gloves",         icon: "🧤"},
+  {k: "goggles", name: "Safety goggles", icon: "🥽"},
+];
+const NAME = Object.fromEntries(ITEMS.map(i => [i.k, i.name]));
+const label = k => NAME[k] || k;
 const ACTIVE = ["loading model", "connecting", "running", "reconnecting"];
-const MSG = {
-  "stopped": "Stopped. Press Start to watch the camera.",
-  "loading model": "Loading the detection model...",
-  "connecting": "Connecting to the camera...",
-  "reconnecting": "Camera not responding. Reconnecting...",
-  "finished": "The video file ended.",
-  "error": "Could not start. See the error above.",
+const STATE_TEXT = {
+  "stopped": "Off", "loading model": "Loading the AI model…", "connecting": "Connecting to the camera…",
+  "running": "On · watching live", "reconnecting": "Camera not responding · reconnecting…",
+  "finished": "The video file ended", "error": "Could not start",
 };
-// ---- "What to detect" checklist. The server holds the choice (a running feed switches at once);
-// the browser remembers it too, so it survives a server restart.
-// Only these are offered on the page; other items in the config are left unticked.
-const ORDER = ["helmet", "vest", "gloves", "goggles"];
+const OVERLAY = {
+  "stopped": "Monitoring is off. Switch on <b>Camera monitoring</b> to start.",
+  "loading model": "Loading the AI model…", "connecting": "Connecting to the camera…",
+  "reconnecting": "Camera not responding. Reconnecting…", "finished": "The video file ended.",
+  "error": "Could not start the camera. See the message under Camera.",
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let cur = {state: "stopped"}, busy = false, pollTimer = null;
+
+// ---------- switches ----------
+function setSwitch(el, on, disabled) {
+  el.classList.toggle("on", !!on);
+  el.setAttribute("aria-checked", on ? "true" : "false");
+  el.querySelector(".state").textContent = on ? "ON" : "OFF";
+  el.disabled = !!disabled;
+}
+
+// ---------- clock ----------
+function tick() {
+  const d = new Date();
+  $$(".clockT").forEach(e => e.textContent = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}));
+  $$(".clockD").forEach(e => e.textContent = d.toLocaleDateString([], {weekday: "short", day: "numeric", month: "short", year: "numeric"}));
+}
+tick(); setInterval(tick, 1000);
+
+// ---------- PPE checks (the server holds the choice; this browser remembers it too) ----------
 const SAVED_KEY = "ppe.live.items";
-let itemsSent = 0, itemsSynced = false;
-function savedItems() { try { const v = JSON.parse(localStorage.getItem(SAVED_KEY)); return Array.isArray(v) ? v.filter(k => ORDER.includes(k)) : null; } catch { return null; } }
-function chosenItems() { return [...document.querySelectorAll("#checks input:checked")].map(x => x.value); }
-function renderChecks(s) {
-  const names = LABEL, keys = ORDER;
+let itemsSent = 0, itemsSynced = false, chosen = new Set();
+function savedItems() { try { const v = JSON.parse(localStorage.getItem(SAVED_KEY)); return Array.isArray(v) ? v.filter(k => NAME[k]) : null; } catch { return null; } }
+$("#checks").innerHTML = ITEMS.map(i => `
+  <div class="row" data-k="${i.k}">
+    <div class="lbl"><span class="em">${i.icon}</span><div><b>${esc(i.name)}</b><small>Checked</small></div></div>
+    <button class="sw" role="switch" aria-checked="false" aria-label="${esc(i.name)}"><span class="knob"></span><span class="state">OFF</span></button>
+  </div>`).join("");
+$$("#checks .row").forEach(r => r.querySelector(".sw").onclick = () => {
+  const k = r.dataset.k;
+  chosen.has(k) ? chosen.delete(k) : chosen.add(k);
+  drawChecks(cur);
+  sendItems();
+});
+function drawChecks(s) {
   const can = s.detectable ? new Set(s.detectable) : null;
-  const box = $("#checks");
-  if (!box.children.length) {
-    box.innerHTML = keys.map(k => `<label class="check" data-k="${esc(k)}"><input type="checkbox" value="${esc(k)}"><span>${esc(names[k] || k)}</span><small hidden>not in model</small></label>`).join("");
-    box.querySelectorAll("input").forEach(x => x.onchange = sendItems);
-  }
-  const sel = new Set(s.selected || []);
-  box.querySelectorAll(".check").forEach(el => {
-    const k = el.dataset.k, inp = el.querySelector("input"), na = can && !can.has(k);
-    if (!itemsSent) inp.checked = sel.has(k);  // don't fight a click that is still on its way
-    el.classList.toggle("na", !!na);
-    el.querySelector("small").hidden = !na;
-    el.title = na ? `The loaded model (${s.model || "?"}) can't detect ${names[k] || k}.` : "";
+  $$("#checks .row").forEach(r => {
+    const k = r.dataset.k, na = can && !can.has(k), on = chosen.has(k) && !na;
+    setSwitch(r.querySelector(".sw"), on, na);
+    r.querySelector("small").textContent = na ? "The AI model can't detect this" : on ? "Checked on every person" : "Not checked";
   });
-  const picked = chosenItems(), off = can ? picked.filter(k => !can.has(k)) : [];
-  $("#detectNote").textContent = !picked.length
-    ? "Nothing selected: people are tracked but no violations are raised."
-    : off.length ? `Skipped, the model can't see them: ${off.map(label).join(", ")}.`
-    : ACTIVE.includes(s.state) ? "Changes apply to the live feed immediately." : "";
+  const picked = [...chosen];
+  $("#detectNote").textContent = !picked.length ? "Nothing selected: people are tracked but no violations are raised."
+    : ACTIVE.includes(s.state) ? "Changes apply to the live camera immediately." : "";
+}
+function renderChecks(s) {
+  if (!itemsSent) chosen = new Set((s.selected || []).filter(k => NAME[k]));
+  drawChecks(s);
 }
 async function sendItems() {
-  const items = chosenItems();
+  const items = [...chosen];
   localStorage.setItem(SAVED_KEY, JSON.stringify(items));
   const n = ++itemsSent;
   try {
@@ -236,18 +418,10 @@ async function sendItems() {
     if (n === itemsSent) { itemsSent = 0; if (r.ok && !busy) render(s); }
   } catch { if (n === itemsSent) itemsSent = 0; }
 }
-function setAll(on) {
-  document.querySelectorAll("#checks .check:not(.na) input").forEach(x => x.checked = on);
-  sendItems();
-}
-$("#allItems").onclick = () => setAll(true);
-$("#noItems").onclick = () => setAll(false);
+$("#allItems").onclick = () => { chosen = new Set(ITEMS.map(i => i.k).filter(k => !cur.detectable || cur.detectable.includes(k))); drawChecks(cur); sendItems(); };
+$("#noItems").onclick = () => { chosen = new Set(); drawChecks(cur); sendItems(); };
 
-const sleep = ms => new Promise(res => setTimeout(res, ms));
-let busy = false, lastEvents = "", events = [], filter = "all", pollTimer = null, cur = {state: "stopped"};
-
-// ---- video: fetch the latest annotated frame in a loop. Short requests never get stuck
-// behind other tabs' connections the way one endless MJPEG stream can.
+// ---------- video: fetch the newest annotated frame in a loop ----------
 let feeding = false, gotFrame = false;
 async function feedLoop() {
   if (feeding) return;
@@ -263,11 +437,9 @@ async function feedLoop() {
         img.src = URL.createObjectURL(blob);
         if (old.startsWith("blob:")) URL.revokeObjectURL(old);
         if (!gotFrame) { gotFrame = true; render(cur); }
-      } else {
-        await sleep(300);
-      }
+      } else await sleep(300);
     } catch { await sleep(1000); }
-    const wait = 80 - (performance.now() - t0);  // at most ~12 frames a second
+    const wait = 70 - (performance.now() - t0);
     if (wait > 0) await sleep(wait);
   }
   feeding = false;
@@ -279,141 +451,171 @@ function clearFeed() {
   gotFrame = false;
 }
 
-function uptime(iso) {
-  if (!iso) return "–";
-  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
-  return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+// ---------- verdict + checklist for the person nearest the camera ----------
+function renderVerdict(s) {
+  const running = s.state === "running";
+  const checking = new Set(s.checking || []);
+  const f = running ? s.focus : null;
+  let cls = "", icon = "–", text = "Monitoring off", sub = "Switch on camera monitoring";
+  if (ACTIVE.includes(s.state) && !running) { icon = "…"; text = "Starting"; sub = STATE_TEXT[s.state] || ""; }
+  else if (running && !f) { icon = "👤"; text = "Step in front"; sub = "Waiting for a person at the camera"; }
+  else if (f) {
+    const items = f.items || {};
+    const missing = [...checking].filter(k => items[k] === "missing");
+    const unseen = [...checking].filter(k => items[k] && items[k] !== "ok" && items[k] !== "missing");
+    if (missing.length) {
+      cls = "alarm"; icon = "✕"; text = "PPE missing";
+      sub = "Please wear: " + missing.map(k => label(k).toLowerCase()).join(", ");
+    } else if (unseen.length) {
+      cls = "check"; icon = "?"; text = "Checking…";
+      sub = "Show your " + unseen.map(k => k === "gloves" ? "hands" : k === "goggles" ? "face" : label(k).toLowerCase()).join(" and ");
+    } else if (checking.size) {
+      cls = "safe"; icon = "✓"; text = "All clear"; sub = "Safe to enter. Thank you!";
+    } else { icon = "👤"; text = "Person seen"; sub = "No PPE checks are switched on"; }
+  }
+  const v = $("#verdict");
+  v.className = "verdict " + cls;
+  $("#vIcon").textContent = icon; $("#vText").textContent = text; $("#vSub").textContent = sub;
+  const stage = $("#stage");
+  stage.classList.toggle("alarm", cls === "alarm" || (running && (s.ongoing || 0) > 0 && cls !== "safe"));
+  stage.classList.toggle("safe", cls === "safe");
+
+  $("#checklist").innerHTML = ITEMS.map(i => {
+    const on = checking.has(i.k);
+    const st = f && f.items ? f.items[i.k] : null;
+    let c = "", word = on ? "Waiting" : "Off", extra = "";
+    if (on && st === "ok") { c = "ok"; word = "✓ Worn"; }
+    else if (on && st === "missing") {
+      c = "bad"; word = "✕ Missing";
+      if (f.notes && f.notes[i.k]) extra = `<small>${esc(f.notes[i.k])} don't count</small>`;
+    }
+    else if (on && st) { c = "unseen"; word = "Not visible"; }
+    if (!on) c = "off";
+    return `<div class="item ${c}"><span class="em">${i.icon}</span><span class="nm">${esc(i.name)}${extra}</span><span class="st">${word}</span></div>`;
+  }).join("");
 }
 
+// ---------- main render ----------
 function render(s) {
   cur = s;
   const active = ACTIVE.includes(s.state), running = s.state === "running";
-  $("#start").disabled = busy || active;
-  $("#stop").disabled = busy || !active;
+  setSwitch($("#swMonitor"), busy ? !active : active, busy);  // flips at once when pressed
+  $("#monState").textContent = busy ? (active ? "Switching off…" : "Switching on…") : (STATE_TEXT[s.state] || s.state);
   $("#source").disabled = busy || active;
 
-  $("#camName").textContent = s.camera || "Camera";
-  $("#camSrc").textContent = "Source: " + (s.source != null && s.source !== "" ? s.source : "server default");
-  if (!active && s.source && document.activeElement !== $("#source")) $("#source").placeholder = `server default (${s.source})`;
+  const chip = $("#chip");
+  chip.className = "chip " + (running ? "live" : s.state === "error" ? "err" : active ? "busy" : "");
+  chip.querySelector("span").textContent = running ? "Live" : s.state === "error" ? "Error" : active ? "Starting" : "Off";
 
-  const pill = $("#pill");
-  pill.className = "pill " + (running ? "ok" : s.state === "error" ? "err" : active ? "warn" : "");
-  pill.querySelector("span").textContent = busy && !active ? "Starting..." : s.state.charAt(0).toUpperCase() + s.state.slice(1);
+  $("#camName").textContent = s.camera || "Camera";
+  $("#camTag").textContent = s.camera || "Camera";
+  $("#camSrc").textContent = "Source: " + (s.source ? s.source : "server default");
+  if (!active && s.source && document.activeElement !== $("#source")) $("#source").placeholder = `server default (${s.source})`;
   $("#error").hidden = !s.error;
   $("#error").textContent = s.error || "";
 
-  $("#tFps").textContent = running ? `${s.analysis_fps} fps` : "–";
-  $("#tFps").title = running ? `on ${s.device}` + (s.reconnects ? ` · ${s.reconnects} reconnects` : "") : "";
-  $("#tFrames").textContent = running ? (s.frames_analysed || 0).toLocaleString() : "–";
-  $("#tUptime").textContent = active ? uptime(s.started_at) : "–";
-  $("#tOngoing").textContent = s.ongoing || 0;
-  $("#tileOngoing").classList.toggle("alarm", (s.ongoing || 0) > 0);
-  $("#tTotal").textContent = s.violations || 0;
-  $("#chips").innerHTML = s.checking && s.checking.length
-    ? s.checking.map(i => `<span class="chip">${esc(label(i))}</span>`).join("") : "–";
-
-  // Picture: show it once the first annotated frame is in; until then say what is happening.
   const ready = running && gotFrame && s.frames_analysed > 0;
   $("#overlay").hidden = ready;
-  $("#badge").hidden = !ready;
+  $("#tag").hidden = !ready;
   $("#spin").hidden = !(active || busy);
-  $("#ovText").textContent = running ? "Camera connected. Running the first detection..." : (MSG[s.state] || s.state);
+  $("#ovText").innerHTML = running ? "Camera connected. Running the first check…" : (OVERLAY[s.state] || esc(s.state));
   if (active) feedLoop(); else clearFeed();
 
+  $("#perf").textContent = running ? `${s.analysis_fps} checks/s on ${s.device || "?"} · ${(s.frames_analysed || 0).toLocaleString()} frames` +
+    (s.reconnects ? ` · ${s.reconnects} reconnects` : "") : "";
+
   renderChecks(s);
-  // First load: bring back this browser's last choice, unless a feed is already running.
-  if (!itemsSynced && s.selected) {
+  if (!itemsSynced && s.selected) {   // first load: bring back this browser's last choice
     itemsSynced = true;
     const saved = savedItems();
-    if (saved && !active && saved.slice().sort().join() !== s.selected.slice().sort().join()) {
-      document.querySelectorAll("#checks input").forEach(x => x.checked = saved.includes(x.value));
-      sendItems();
+    if (saved && !active && saved.slice().sort().join() !== s.selected.filter(k => NAME[k]).sort().join()) {
+      chosen = new Set(saved); drawChecks(s); sendItems();
     }
   }
-
-  $("#counts").textContent = s.violations ? `${s.violations} total · ${s.ongoing || 0} ongoing` : "";
+  renderVerdict(s);
   renderVoice(s.voice);
 }
 
-// ---- voice alerts: buttons, and a banner over the picture with the sentence just spoken.
+// ---------- voice ----------
 let voice = null, lastSaid = null, sayTimer = null;
 function renderVoice(v) {
   if (!v) return;
   voice = v;
-  const on = $("#voiceOn"), mute = $("#voiceMute");
-  on.textContent = v.enabled ? "On" : "Off";
-  on.classList.toggle("off", !v.enabled);
-  mute.textContent = v.muted ? "Muted" : "Sound on";
-  mute.classList.toggle("off", v.muted || !v.enabled);
-  mute.disabled = !v.enabled;
-  if (document.activeElement !== $("#voiceLang")) $("#voiceLang").value = v.language;
-  $("#voiceLang").disabled = !v.enabled;
+  setSwitch($("#swVoice"), v.enabled);
+  setSwitch($("#swSound"), !v.muted, !v.enabled);
+  $("#soundIcon").textContent = v.muted ? "🔇" : "🔊";
+  $("#soundSub").textContent = v.muted ? "Silent: only the on-screen banner" : "Play through the speakers";
+  $$("#langs button").forEach(b => { b.classList.toggle("on", b.dataset.lang === v.language); b.disabled = !v.enabled; });
   const note = $("#voiceNote");
   note.classList.toggle("bad", !!v.error);
   note.textContent = v.error ? v.error
-    : !v.enabled ? "Off: violations are listed but nothing is said."
-    : (v.muted ? "Muted: the banner shows, nothing is played." : "Speaking to the person nearest the camera")
-      + (v.camera_speaker ? ", also through the camera's speaker." : ".");
+    : !v.enabled ? "Voice is off: violations are listed but nothing is said."
+    : v.muted ? "Sound is off: the banner shows on screen, nothing is played."
+    : "Speaking to the person nearest the camera" + (v.camera_speaker ? ", also through the camera's speaker." : ".");
   const last = v.last;
   if (lastSaid === null) { lastSaid = last ? last.seq : 0; return; }  // don't replay an old banner on page load
   if (last && last.seq !== lastSaid) {
     lastSaid = last.seq;
-    $("#say").classList.toggle("clear", last.kind === "clear");
+    const say = $("#say");
+    say.classList.toggle("clear", last.kind === "clear");
+    say.classList.toggle("test", last.kind === "test");
     $("#sayText").textContent = last.text;
     $("#sayEn").textContent = last.lang === "en" ? "" : last.text_en;
-    $("#say").classList.remove("gone");
+    say.classList.remove("gone");
     clearTimeout(sayTimer);
-    sayTimer = setTimeout(() => $("#say").classList.add("gone"), last.kind === "clear" ? 4000 : 7000);
+    sayTimer = setTimeout(() => say.classList.add("gone"), last.kind === "clear" ? 4500 : 7000);
   }
 }
-async function sendVoice(change) {
+async function sendVoice(change, path = "/api/live/voice") {
   try {
-    const r = await fetch("/api/live/voice", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(change)});
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(change)});
     if (r.ok) renderVoice(await r.json());
   } catch {}
 }
-$("#voiceOn").onclick = () => sendVoice({enabled: !(voice && voice.enabled)});
-$("#voiceMute").onclick = () => sendVoice({muted: !(voice && voice.muted)});
-$("#voiceLang").onchange = e => sendVoice({language: e.target.value});
-$("#fs").onclick = () => document.fullscreenElement ? document.exitFullscreen() : $(".feed-wrap").requestFullscreen();
+$("#swVoice").onclick = () => sendVoice({enabled: !(voice && voice.enabled)});
+$("#swSound").onclick = () => sendVoice({muted: !(voice && voice.muted)});
+$$("#langs button").forEach(b => b.onclick = () => sendVoice({language: b.dataset.lang}));
+$("#testVoice").onclick = () => sendVoice({language: voice && voice.language !== "rotate" ? voice.language : "en"}, "/api/live/voice/test");
 
+// ---------- violations ----------
+let lastEvents = "", events = [], filter = "all", seenIds = new Set();
 function renderEvents(ev, force) {
   const key = JSON.stringify(ev) + filter;
-  if (key === lastEvents && !force) return;  // redraw only when something changed: no flicker
-  lastEvents = key;
-  events = ev;
+  if (key === lastEvents && !force) return;
+  lastEvents = key; events = ev;
   const shown = ev.filter(e => filter === "all" || (filter === "open" ? !e.closed : e.closed));
   if (!shown.length) {
-    const msg = !ev.length
-      ? (cur.state === "running" ? "No violations. Everyone in view is wearing their PPE." : "None yet.")
+    const msg = !ev.length ? (cur.state === "running" ? "No violations yet. Everyone is wearing their PPE." : "None yet.")
       : filter === "open" ? "Nothing ongoing right now." : "Nothing resolved yet.";
-    $("#alerts").innerHTML = `<div class="empty muted">${msg}</div>`;
+    $("#alerts").innerHTML = `<div class="empty">${msg}</div>`;
     return;
   }
-  $("#alerts").innerHTML = shown.map(e => {
-    const v = e.closed ? "c" : "o";  // the snapshot is replaced by a better one when the violation ends
+  const box = $("#alerts"), top = box.scrollTop;  // keep the scroll position across refreshes
+  box.innerHTML = shown.slice(0, 30).map(e => {
+    const fresh = !seenIds.has(e.id); seenIds.add(e.id);
+    const v = e.closed ? "c" : "o";  // a better snapshot replaces the first when the violation ends
     const img = e.evidence_crop
-      ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}?v=${v}" target="_blank" title="Open the full frame"><img src="/outputs/${encodeURI(e.evidence_crop)}?v=${v}" alt="Snapshot of worker T-${esc(e.track_id)}" loading="lazy"></a>`
+      ? `<a href="/outputs/${encodeURI(e.evidence_full || e.evidence_crop)}?v=${v}" target="_blank" title="Open the full picture"><img src="/outputs/${encodeURI(e.evidence_crop)}?v=${v}" alt="Snapshot of person ${esc(e.track_id)}" loading="lazy"></a>`
       : `<div class="noimg"></div>`;
     const when = esc((e.wall_start || "").replace("T", " ").slice(11, 19));
-    const dur = Math.round(e.duration_s);
-    return `<div class="ev">${img}<div>
+    return `<div class="ev${fresh ? " new" : ""}">${img}<div>
       <div class="ev-top"><b>${esc(e.id)}</b><span class="status ${e.closed ? "done" : "live"}">${e.closed ? "Resolved" : "Ongoing"}</span></div>
-      <div class="missing">${e.items.map(i => `<span>No ${esc(label(i).toLowerCase())}</span>`).join("")}</div>
-      <div class="meta muted">Worker T-${esc(e.track_id)} · ${when} · ${dur} s</div></div></div>`;
+      <div class="miss">${e.items.map(i => `<span>No ${esc(label(i).toLowerCase())}</span>`).join("")}</div>
+      <div class="meta">Person ${esc(e.track_id)} · ${when} · ${Math.round(e.duration_s)} s</div></div></div>`;
   }).join("");
+  box.scrollTop = top;
 }
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+$$(".tabs button").forEach(b => b.onclick = () => {
+  $$(".tabs button").forEach(x => x.classList.toggle("on", x === b));
   filter = b.dataset.f;
   renderEvents(events, true);
 });
 
+// ---------- start / stop ----------
 async function call(path) {
   busy = true; render(cur);
   try {
-    const body = path === "start" ? JSON.stringify({source: $("#source").value.trim() || null, items: chosenItems()}) : undefined;
+    const body = path === "start" ? JSON.stringify({source: $("#source").value.trim() || null, items: [...chosen]}) : undefined;
     const r = await fetch("/api/live/" + path, {method: "POST", headers: {"Content-Type": "application/json"}, body});
     const s = await r.json();
     busy = false;
@@ -424,10 +626,32 @@ async function call(path) {
   }
   poll();
 }
-$("#start").onclick = () => { lastEvents = ""; call("start"); };
-$("#stop").onclick = () => call("stop");
-$("#source").onkeydown = e => { if (e.key === "Enter" && !$("#start").disabled) $("#start").click(); };
+$("#swMonitor").onclick = () => { if (ACTIVE.includes(cur.state)) call("stop"); else { lastEvents = ""; seenIds.clear(); call("start"); } };
+$("#source").onkeydown = e => { if (e.key === "Enter" && !ACTIVE.includes(cur.state)) { lastEvents = ""; seenIds.clear(); call("start"); } };
 
+// ---------- TV mode ----------
+function setTV(on) {
+  document.body.classList.toggle("tv", on);
+  if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+  if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  history.replaceState(null, "", on ? "?tv=1" : location.pathname);
+}
+$("#tvBtn").onclick = () => setTV(true);
+$("#exitTv").onclick = () => setTV(false);
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) setTV(false); });
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "f" || e.key === "F") setTV(!document.body.classList.contains("tv"));
+});
+let mouseTimer = null;
+document.addEventListener("mousemove", () => {
+  document.body.classList.add("mouse");
+  clearTimeout(mouseTimer);
+  mouseTimer = setTimeout(() => document.body.classList.remove("mouse"), 2500);
+});
+if (new URLSearchParams(location.search).get("tv") === "1") document.body.classList.add("tv");
+
+// ---------- polling ----------
 async function poll() {
   clearTimeout(pollTimer);
   try {
@@ -437,10 +661,10 @@ async function poll() {
     ]);
     if (!busy) render(s);
     renderEvents(ev);
-  } catch (e) {
-    if (!busy) render({...cur, state: "error", error: "Server not reachable"});
+  } catch {
+    if (!busy) render({...cur, state: "error", error: "Server not reachable. Is the Navi.AI server running?"});
   }
-  pollTimer = setTimeout(poll, cur.state === "stopped" ? 1500 : 700);
+  pollTimer = setTimeout(poll, cur.state === "stopped" ? 1500 : 500);
 }
 poll();
 </script>

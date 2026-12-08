@@ -61,7 +61,7 @@ def draw(
     for p, tid in people:
         missing = p.missing(absent_counts)
         if not p.judged or tid < 0:
-            color, text = GREY, ("too far" if not p.judged else "person")
+            color, text = GREY, ((p.skip_reason or "too far") if not p.judged else "person")
         elif tid in open_tracks:
             color, text = RED, f"T{tid} VIOLATION: {short_items(missing, p) or 'recent'}"
         elif missing:
@@ -73,7 +73,8 @@ def draw(
         _label(img, text, x1, y1, color, scale)
 
     if header:
-        _label(img, header, 0, int(28 * scale + 8), (50, 50, 50), scale)
+        # Bottom-left: CCTV cameras print their own date and time in the top-left corner.
+        _label(img, header, 0, H - 2, (50, 50, 50), scale)
     return img
 
 

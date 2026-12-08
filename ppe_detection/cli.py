@@ -74,7 +74,12 @@ def _cmd_serve(a) -> int:
 
     cfg = load_config(a.config)
     if a.live_source is not None:
-        cfg.live.source = a.live_source
+        if str(a.live_source) != str(cfg.live.source):
+            from .live import source_label
+
+            # The configured camera name (e.g. PPE_CAMERA_NAME in .env) is that camera's, not this one's.
+            cfg.live.camera_name = source_label(a.live_source)
+        cfg.live.source = str(a.live_source)
         cfg.live.autostart = True
     _apply_voice(cfg, a)
     host = a.host or cfg.server.host

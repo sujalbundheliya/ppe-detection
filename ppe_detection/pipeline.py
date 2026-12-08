@@ -75,6 +75,7 @@ class Pipeline:
         on_close: Callable[[ViolationEvent], None] | None = None,
         required: list[str] | None = None,
         on_people: Callable[[float, list[tuple[PersonObs, int]]], None] | None = None,
+        on_update: Callable[[ViolationEvent, list[str]], None] | None = None,
     ):
         self.cfg = cfg
         self.detector = detector
@@ -95,6 +96,7 @@ class Pipeline:
             on_open=self._opened,
             on_close=self._closed,
             wall_clock=wall_clock,
+            on_update=on_update,
         )
         self.track_frames: Counter[int] = Counter()
         self._last = None
@@ -196,7 +198,8 @@ class Pipeline:
         return self.violations.events
 
     def people_tracked(self, min_frames: int = 3) -> int:
-        return sum(1 for n in self.track_frames.values() if n >= min_frames)
+        # list(): the live page asks while the analysis thread is adding tracks
+        return sum(1 for n in list(self.track_frames.values()) if n >= min_frames)
 
     def people_with_violation(self) -> int:
-        return len({e.track_id for e in self.violations.events})
+        return len({e.track_id for e in list(self.violations.events)})

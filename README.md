@@ -107,9 +107,19 @@ python -m ppe_detection live --source 0 --voice --voice-lang gu            # or 
 
 Sound plays on the computer's default output, so set the TV (HDMI) or a USB speaker as the default playback device. On Windows nothing else is needed. On Linux it uses `paplay`, `aplay` or `ffplay`.
 
-**Who it speaks to, and how often.** Only the largest person in view (nearest the camera) is spoken to, so a crowd behind the visitor doesn't set it off. A warning names at most two items, helmet first, then vest, goggles and gloves. Ordinary glasses get "Ordinary glasses are not safety goggles" first. The same warning isn't repeated to the same person within 20 s (15 s at the booth), or to anyone within 6 s. A new sentence replaces one that is still waiting, so the voice never falls behind the picture. All of this is under `voice:` in `configs/default.yaml`.
+**Who it speaks to, and how often.** Only the largest person in view (nearest the camera) is spoken to, so a crowd behind the visitor doesn't set it off. A warning names at most two items, helmet first, then vest, goggles and gloves; any others still missing follow in a second sentence 6 s later, and "Thank you, you are safe" comes only once nothing is missing. Ordinary glasses get "Ordinary glasses are not safety goggles" first. The same warning isn't repeated to the same person within 20 s (15 s at the booth), or to anyone within 6 s. A new sentence replaces one that is still waiting, so the voice never falls behind the picture. All of this is under `voice:` in `configs/default.yaml`.
 
 **Camera speaker (optional, untested).** The Trueview T18161S has a speaker for two-way talk, but its makers document no way for other software to play sound on it. If the camera accepts audio over RTSP (an ONVIF "backchannel"), [go2rtc](https://github.com/AlexxIT/go2rtc) can pass the clips to it: see `configs/go2rtc.example.yaml`, then set `voice.camera_speaker: true` and `voice.go2rtc_url: http://127.0.0.1:1984`. The PC speaker still plays as well. If go2rtc's page shows no "send" audio track for the camera, it can't be done this way, and the TV speaker is the way to go.
+
+### On the TV (Navi.AI live monitor)
+
+Open `http://127.0.0.1:8000/live` on the PC connected to the TV, set things up, then press **TV mode** (or the F key). The page goes full screen with just the camera, a big **All clear / PPE missing** verdict, an item-by-item checklist for the person nearest the camera, the visit counts and the latest violations. Move the mouse to get the **Exit TV mode** button back, or press Esc. `http://127.0.0.1:8000/live?tv=1` opens straight in the TV layout (press F for full screen).
+
+Every control is an ON/OFF switch that shows its state in words: camera monitoring, each PPE check, spoken warnings and sound. The language buttons put a tick on the one in use. **Test voice** plays "Please wear your helmet" even when sound is off, to check the speakers before visitors arrive.
+
+Each run's log is `outputs/live/<date-time>/events.jsonl`: one line per violation `open`, `update` (another item found missing) and `close`, plus a `voice` line for every sentence spoken (with `played: false` when sound was off).
+
+To stop reflections (glass, mirrors, a TV showing the feed) from being judged as people, list those parts of the picture under `ppe.ignore_zones`, e.g. `[[0.72, 0.35, 0.9, 1.0]]` (shares of width and height).
 
 ## Using it
 
@@ -186,7 +196,7 @@ Weights are loaded with a restricted loader (`ppe_detection/safe_load.py`) that 
 
 ### How ordinary glasses are told apart from safety goggles
 
-The detectors can't do it: SH17 boxes 71% of ordinary glasses and sunglasses as eyewear, so on its own it would pass anyone wearing glasses. So every eyewear box is cropped and compared by [CLIP](https://github.com/mlfoundations/open_clip), a pretrained image and text model, with short descriptions of safety goggles and of ordinary glasses. No training is involved. If the crop looks more like ordinary eyewear, the worker counts as not wearing goggles. The answer for each worker is reused for a second, so the check costs about 10 ms per frame on average.
+The detectors can't do it: SH17 boxes 71% of ordinary glasses and sunglasses as eyewear, so on its own it would pass anyone wearing glasses. So every eyewear box is cropped and compared by [CLIP](https://github.com/mlfoundations/open_clip), a pretrained image and text model, with short descriptions of safety goggles and of ordinary glasses. No training is involved. If the crop looks more like ordinary eyewear, the worker counts as not wearing goggles. The crop starts at the brow and runs down over the face, so a hard hat is never in it: with the hat in view, CLIP took it as a sign of protective gear and let ordinary glasses pass as goggles 29% of the time (3% now, with real goggles still accepted). The answer for each worker is reused for a second, so the check costs about 10 ms per frame on average.
 
 ## How well it works
 

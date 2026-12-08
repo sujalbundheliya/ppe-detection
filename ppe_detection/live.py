@@ -37,6 +37,17 @@ def mask_source(source: str) -> str:
     return re.sub(r"(//)[^/@]+@", r"\1***@", str(source))
 
 
+def source_label(source: str) -> str:
+    """A name for a source that has none of its own: "Webcam 0", a file name, or the stream's host."""
+    s = str(source)
+    if s.isdigit():
+        return f"Webcam {s}"
+    if "://" in s:
+        host = re.sub(r"^[a-z0-9+.-]+://([^/@]*@)?", "", s, flags=re.I).split("/")[0]
+        return f"Camera {host}" if host else mask_source(s)
+    return Path(s).name or s
+
+
 def _is_file(source: str) -> bool:
     return not str(source).isdigit() and "://" not in str(source)
 
@@ -122,6 +133,7 @@ class LiveMonitor:
         self.detector = detector
         self.events: deque[dict] = deque(maxlen=max_events)
         self._lock = threading.Lock()
+        self._log_lock = threading.Lock()  # the analysis and voice threads both write the run log
         self._ctl = threading.Lock()
         self._frame: np.ndarray | None = None
         self._frame_no = 0
@@ -131,6 +143,7 @@ class LiveMonitor:
         self._stop.set()
         self._threads: list[threading.Thread] = []
         self.source = str(cfg.live.source)
+        self.camera_name = cfg.live.camera_name
         self.state = "stopped"
         self.error: str | None = None
         self.analysed = 0
@@ -143,8 +156,10 @@ class LiveMonitor:
         # What to check, as chosen on the live page; None = cfg.ppe.required.
         self.items: list[str] | None = None
         self._t0 = time.monotonic()
+        self._focus: tuple[float, dict | None, int] = (0.0, None, 0)
         # Spoken warnings and the TV banner; off unless voice.enabled (or switched on from the page).
         self.voice = VoiceAlerts(cfg.voice, Path(cfg.output_dir) / "voice_cache")
+        self.voice.on_said = self._on_said
 
     # -- control ----------------------------------------------------------------------------
     @property
@@ -177,6 +192,10 @@ class LiveMonitor:
                 return  # already watching this source (a new item choice was applied above)
             self._stop_locked()
             self.source = source
+            # The configured name belongs to the configured camera; another source (a webcam picked
+            # on the page, say) is named after itself so its log isn't stamped with the wrong camera.
+            self.camera_name = (self.cfg.live.camera_name if source == str(self.cfg.live.source)
+                                else source_label(source))
             self.error = None
             self.state = "loading model"
             try:
@@ -205,10 +224,10 @@ class LiveMonitor:
             self.voice.reset()
             fps = max(0.5, float(self.cfg.live.sample_fps))
             self.pipeline = Pipeline(
-                self.cfg, self.detector, fps, self.cfg.live.camera_name, self.run_dir,
+                self.cfg, self.detector, fps, self.camera_name, self.run_dir,
                 wall_clock=lambda t: (started + timedelta(seconds=t)).isoformat(timespec="seconds"),
                 on_open=self._on_open, on_close=self._on_close, required=self.selected,
-                on_people=self._on_people,
+                on_people=self._on_people, on_update=self._on_update,
             )
             self.state = "connecting"
             self._threads = [
@@ -255,11 +274,17 @@ class LiveMonitor:
         with self._lock:
             ongoing = sum(1 for e in self.events if not e.get("closed"))
             total = len(self.events)
+        focus, in_view = self.focus()
+        pipe = self.pipeline
         return {
+            "focus": focus,
+            "in_view": in_view,
+            "people_checked": pipe.people_tracked(min_frames=8) if pipe else 0,  # seen ~1 s or more
+            "people_flagged": pipe.people_with_violation() if pipe else 0,
             "state": self.state,
             "running": self.running,
             "source": mask_source(self.source),
-            "camera": self.cfg.live.camera_name,
+            "camera": self.camera_name,
             "error": self.error,
             "frames_analysed": self.analysed,
             "analysis_fps": round(self.analysis_fps, 2),
@@ -388,7 +413,7 @@ class LiveMonitor:
             stop.wait(max(0.0, period - took))
 
     def _header(self) -> str:
-        return f"{self.cfg.live.camera_name}  {datetime.now():%H:%M:%S}"
+        return f"{self.camera_name}  {datetime.now():%H:%M:%S}"
 
     def _display_loop(self, stop: threading.Event, pipeline: Pipeline) -> None:
         """Redraw every new camera frame with the latest boxes, so the picture moves at camera
@@ -421,20 +446,59 @@ class LiveMonitor:
         for k in ("evidence_full", "evidence_crop"):
             if d[k]:
                 d[k] = Path(d[k]).relative_to(Path(self.cfg.output_dir)).as_posix()
-        d["camera"] = self.cfg.live.camera_name
+        d["camera"] = self.camera_name
         return d
 
     def _write_log(self, kind: str, rec: dict) -> None:
-        with open(self.run_dir / "events.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps({"event": kind, **rec}) + "\n")
+        run_dir = self.run_dir
+        if run_dir is None:
+            return
+        with self._log_lock, open(run_dir / "events.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"event": kind, "logged_at": datetime.now().isoformat(timespec="seconds"),
+                                **rec}, ensure_ascii=False) + "\n")
 
     def _on_people(self, t: float, people: list[tuple[PersonObs, int]]) -> None:
+        absent = self.cfg.ppe.absent_counts_as_missing
         views = []
         for p, tid in people:
             x1, y1, x2, y2 = (float(v) for v in p.box)
             views.append(PersonView(track_id=tid, area=max(0.0, x2 - x1) * max(0.0, y2 - y1),
-                                    statuses={k: v.status for k, v in p.items.items()}, judged=p.judged))
+                                    statuses={k: v.status for k, v in p.items.items()}, judged=p.judged,
+                                    missing=p.missing(absent)))
+        # The person nearest the camera, item by item, for the checklist on the TV.
+        judged = [(v, p) for v, (p, _) in zip(views, people) if v.judged and v.track_id >= 0]
+        focus = None
+        if judged:
+            v, p = max(judged, key=lambda vp: vp[0].area)
+            focus = {"track_id": v.track_id, "missing": v.missing_now(),
+                     "items": {k: ("missing" if k in v.missing_now() else s) for k, s in v.statuses.items()},
+                     "notes": {k: o.note for k, o in p.items.items() if o.note}}
+        self._focus = (time.monotonic(), focus, len(judged))
         self.voice.observe(t, views)
+
+    def focus(self) -> tuple[dict | None, int]:
+        """(nearest person's item statuses, people in view), or (None, 0) if the analysis is stale."""
+        at, focus, n = self._focus
+        if self.state != "running" or time.monotonic() - at > 2.0:
+            return None, 0
+        return focus, n
+
+    def _on_said(self, u, played: bool) -> None:
+        """Every spoken warning / thank-you goes in the run log too, so the log says what was said."""
+        self._write_log("voice", {**u.to_dict(), "played": played, "camera": self.camera_name})
+
+    def _on_update(self, ev: ViolationEvent, added: list[str]) -> None:
+        rec = self._record(ev)
+        with self._lock:
+            for i, old in enumerate(self.events):
+                if old["id"] == ev.id:
+                    self.events[i] = rec
+        self._write_log("update", {**rec, "added": list(added)})
+        log.warning("VIOLATION %s: worker T-%d also missing %s", ev.id, ev.track_id, ", ".join(added))
+        try:
+            self.voice.on_items_added(ev.track_id, list(added), dict(ev.notes), ev.end_t)
+        except Exception:  # noqa: BLE001
+            log.exception("voice alert failed")
 
     def _on_open(self, ev: ViolationEvent) -> None:
         rec = self._record(ev)

@@ -28,6 +28,9 @@ class ModelConfig:
 @dataclass
 class Thresholds:
     person: float = 0.35
+    # People below this confidence are tracked and drawn but not judged, so faint reflections in
+    # glass and posters don't raise violations. Doesn't apply to people built around a "NO-" box.
+    person_judge: float = 0.5
     positive: float = 0.35
     negative: float = 0.40
 
@@ -36,7 +39,7 @@ class Thresholds:
 class EyewearConfig:
     enabled: bool = True
     threshold: float = 0.6  # share of CLIP's vote that must go to "safety eyewear"
-    crop_padding: float = 0.5  # extra margin around the eyewear box, as a share of its size
+    crop_padding: float = 0.2  # crop width = eyewear box +20%; the crop starts at the brow, so no hat
     recheck_s: float = 1.0  # reuse an answer for an overlapping box for this long
     weights: str = "clip-b32"
 
@@ -52,6 +55,13 @@ class PPEConfig:
     require_visible: list[str] = field(default_factory=lambda: ["gloves", "goggles"])
     min_person_height: int = 100
     orphan_negatives_as_people: bool = True
+    # Two person boxes that overlap this much (share of the smaller box) are one person; without
+    # this a close-up face and the whole body become two workers with two violations. 0 = off.
+    merge_person_overlap: float = 0.8
+    # Areas of the picture where people are never judged (mirrors, glass, posters, a TV showing
+    # the feed): [x1, y1, x2, y2] as shares of the frame width/height, e.g. [0.7, 0.3, 1.0, 1.0].
+    # A person whose box centre falls inside is drawn grey and ignored.
+    ignore_zones: list[list[float]] = field(default_factory=list)
     eyewear_check: EyewearConfig = field(default_factory=EyewearConfig)
 
 
@@ -114,6 +124,9 @@ class VoiceConfig:
     priority: list[str] = field(default_factory=lambda: ["helmet", "vest", "goggles", "gloves"])
     track_cooldown_s: float = 20.0  # don't repeat the same warning to the same person sooner
     message_cooldown_s: float = 6.0  # don't repeat the same warning to anyone sooner
+    # Items beyond max_items are said in a follow-up sentence this long after the previous one,
+    # while the person is still missing them (so all four get named, two at a time).
+    followup_s: float = 6.0
     thank_after_s: float = 1.5  # say "thank you" once a warned person is compliant this long
     gap_s: float = 0.5  # silence after each sentence
 

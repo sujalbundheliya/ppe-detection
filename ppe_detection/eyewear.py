@@ -95,15 +95,28 @@ class EyewearChecker:
                               encoder=self.encoder)
 
     def _crop(self, frame: np.ndarray, box: np.ndarray) -> np.ndarray:
+        """A square from just above the eyewear downwards: eyes, nose and mouth, never the forehead.
+
+        A square centred on the eyewear reached up to the hat, and CLIP read a hard hat as "worker
+        in protective gear": with a helmet on, ordinary glasses passed as goggles 29% of the time
+        instead of 9%. Starting the square at the brow keeps the helmet out (3% either way), and
+        real safety goggles still pass (713 of 713 on Construction-PPE)."""
         H, W = frame.shape[:2]
-        x1, y1, x2, y2 = box
-        s = max(x2 - x1, y2 - y1) * (1 + self.cfg.crop_padding)
-        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-        a, b = int(max(0, cx - s / 2)), int(max(0, cy - s / 2))
-        c, d = int(min(W, cx + s / 2)), int(min(H, cy + s / 2))
+        x1, y1, x2, y2 = (float(v) for v in box)
+        w, h = x2 - x1, y2 - y1
+        s = max(w, h) * (1 + self.cfg.crop_padding)
+        cx, top = (x1 + x2) / 2, y1 - 0.15 * h
+        a, b = int(max(0, cx - s / 2)), int(max(0, top))
+        c, d = int(min(W, cx + s / 2)), int(min(H, top + s))
         if c - a < 4 or d - b < 4:
             return np.zeros((224, 224, 3), np.uint8)
         crop = cv2.cvtColor(frame[b:d, a:c], cv2.COLOR_BGR2RGB)
+        ch, cw = crop.shape[:2]
+        if ch != cw:  # cut off at the frame edge: pad to a square rather than stretch the face
+            side = max(ch, cw)
+            sq = np.full((side, side, 3), 127, np.uint8)
+            sq[(side - ch) // 2:(side - ch) // 2 + ch, (side - cw) // 2:(side - cw) // 2 + cw] = crop
+            crop = sq
         return cv2.resize(crop, (224, 224), interpolation=cv2.INTER_CUBIC)
 
     def score_crops(self, crops: list[np.ndarray]) -> np.ndarray:

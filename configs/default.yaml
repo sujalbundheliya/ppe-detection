@@ -33,6 +33,8 @@ ppe:
   required: [helmet, vest, gloves, goggles]
   thresholds:
     person: 0.35     # minimum confidence for a person box
+    person_judge: 0.5  # below this a person is drawn grey ("unsure") but never gets a violation:
+                       # stops reflections in glass and posters from being logged
     positive: 0.35   # e.g. "Hardhat" counts as worn at or above this
     negative: 0.40   # e.g. "NO-Hardhat" counts as missing at or above this
   # When neither the item nor its "NO-" class is seen on a person, treat it as missing.
@@ -46,7 +48,7 @@ ppe:
   eyewear_check:
     enabled: true
     threshold: 0.6     # 0..1; higher = stricter about what counts as safety eyewear
-    crop_padding: 0.5
+    crop_padding: 0.2   # crop = eyes, nose, mouth; starts at the brow so a helmet never gets in
     recheck_s: 1.0     # reuse the answer for the same person's eyewear for this long
     weights: clip-b32
   min_person_height: 100         # pixels; smaller (distant) people are drawn but not judged.
@@ -54,6 +56,12 @@ ppe:
   # A "NO-Hardhat"-style box with no person around it gets a person box built around it,
   # so close-up shots where the person detector misses still produce violations.
   orphan_negatives_as_people: true
+  # Two person boxes overlapping this much (share of the smaller one) are one person, so a
+  # close-up face and the body aren't logged as two workers. 0 = off.
+  merge_person_overlap: 0.8
+  # Parts of the picture where people are never judged (a mirror, glass door, poster, the TV
+  # showing the feed): [x1, y1, x2, y2] as shares of width and height, e.g. [[0.72, 0.35, 0.9, 1.0]].
+  ignore_zones: []
 
 violations:
   min_duration_s: 2.0    # an item must be missing this long before it counts
@@ -105,7 +113,8 @@ voice:
   priority: [helmet, vest, goggles, gloves]
   track_cooldown_s: 20   # same warning to the same person at most this often
   message_cooldown_s: 6  # same warning to anyone at most this often
-  thank_after_s: 1.5     # "thank you" once a warned person wears what was missing this long
+  followup_s: 6          # items beyond max_items are named in a second sentence after this long
+  thank_after_s: 1.5    # "thank you" once a warned person wears what was missing this long
   gap_s: 0.5             # silence after each sentence
 
 output_dir: outputs

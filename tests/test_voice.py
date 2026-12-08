@@ -200,7 +200,8 @@ def test_voice_api(tmp_path):
     assert r.status_code == 200 and r.json()["language"] == "hi" and r.json()["muted"] is True
     assert c.get("/api/live/status").json()["voice"]["enabled"] is True
     assert c.post("/api/live/voice", json={"language": "fr"}).status_code == 400
-    assert "voiceOn" in c.get("/live").text
+    page = c.get("/live").text
+    assert "swVoice" in page and "Navi" in page
 
 
 def test_booth_config_and_cli_flags():

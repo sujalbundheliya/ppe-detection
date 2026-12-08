@@ -39,12 +39,12 @@ def write_pdf(path: Path, s: dict, rows: list[dict], base: Path) -> None:
     small = st["BodyText"].clone("small", fontSize=8.5, leading=11)
     doc = SimpleDocTemplate(
         str(path), pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm,
-        topMargin=14 * mm, bottomMargin=14 * mm, title=f"PPE report: {s['source']}",
+        topMargin=14 * mm, bottomMargin=14 * mm, title=f"Navi.AI PPE report: {s['source']}",
     )
     W = A4[0] - 28 * mm
     P = lambda t, style=small: Paragraph(escape(str(t)), style)  # noqa: E731
 
-    story = [Paragraph("PPE violation report", st["Title"])]
+    story = [Paragraph("Navi.AI · PPE violation report", st["Title"])]
     sub = f"{s['source']} · {s['duration']} · processed {s['processed_at']}"
     if s.get("recording_start"):
         sub += f" · recording started {s['recording_start']}"

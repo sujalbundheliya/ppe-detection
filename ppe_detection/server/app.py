@@ -214,6 +214,13 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    @app.post("/api/live/voice/test")
+    def live_voice_test(body: LiveVoice | None = None) -> dict:
+        """Play a sample warning now (even when muted) to check the speakers."""
+        m = get_monitor()
+        m.voice.test(body.language if body else None)
+        return m.voice.state()
+
     @app.post("/api/live/stop")
     def live_stop() -> dict:
         m = state["monitor"]
@@ -329,6 +336,9 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
+        logo = STATIC / "logo.png"  # the Navisafe shield
+        if logo.is_file():
+            return FileResponse(logo, media_type="image/png")
         return FileResponse(STATIC / "favicon.svg", media_type="image/svg+xml")
 
     return app

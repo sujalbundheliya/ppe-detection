@@ -103,6 +103,7 @@ class ViolationTracker:
         on_open: Callable[[ViolationEvent], None] | None = None,
         on_close: Callable[[ViolationEvent], None] | None = None,
         wall_clock: Callable[[float], str | None] | None = None,
+        on_update: Callable[[ViolationEvent, list[str]], None] | None = None,
     ):
         self.min_duration_s = min_duration_s
         self.gap_tolerance_s = gap_tolerance_s
@@ -112,6 +113,7 @@ class ViolationTracker:
         self.source = source
         self.on_open = on_open
         self.on_close = on_close
+        self.on_update = on_update  # an open event gained items: (event, the new items)
         self.wall_clock = wall_clock or (lambda t: None)
         self.tracks: dict[int, _TrackState] = {}
         self.events: list[ViolationEvent] = []
@@ -190,13 +192,17 @@ class ViolationTracker:
                     if self.on_open:
                         self.on_open(ev)
                 elif ev is not None:
+                    added = []
                     for i in confirmed:
                         if i not in ev.items:
                             ev.items.append(i)
+                            added.append(i)
                         if obs.notes.get(i):
                             ev.notes[i] = obs.notes[i]
                     ev.end_t = t
                     self._offer_evidence(ev, obs, t, frame_index, frame, annotated)
+                    if added and self.on_update:
+                        self.on_update(ev, added)
 
         for tid, st in list(self.tracks.items()):
             if st.event is not None and t - st.last_violation_t >= self.clear_after_s:

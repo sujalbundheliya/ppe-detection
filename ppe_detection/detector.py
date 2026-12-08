@@ -182,8 +182,11 @@ class Detector:
 
     def _detect_one(self, frame: np.ndarray) -> RawDetections:
         kw = {"half": True} if self.half else {}
+        # Ultralytics names the Intel GPU "xpu" for OpenVINO models; "intel:gpu" still works but
+        # logs a deprecation warning on every frame, burying the useful log lines.
+        device = "xpu" if self.device == "intel:gpu" else self.device
         res = self.model.predict(
-            frame, imgsz=self.imgsz, conf=self.conf, iou=self.iou, device=self.device, verbose=False, **kw
+            frame, imgsz=self.imgsz, conf=self.conf, iou=self.iou, device=device, verbose=False, **kw
         )[0]
         b = res.boxes
         if b is None or len(b) == 0:

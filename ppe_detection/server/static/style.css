@@ -1,15 +1,23 @@
-:root { --fg:#1d2329; --muted:#5d6670; --line:#d9dee3; --bg:#fff; --card:#f6f8fa; --accent:#1f6feb; --red:#c62828; --green:#2e7d32; }
-@media (prefers-color-scheme: dark) { :root { --fg:#e8ebee; --muted:#9aa4ae; --line:#333b44; --bg:#14181c; --card:#1c2227; --accent:#4d8ef7; } }
+/* Navi.AI (Navisafe) colours: navy shield, green accent. */
+:root { --fg:#0d2240; --muted:#5a6f8c; --line:#d5dfeb; --bg:#eef3f9; --card:#ffffff; --accent:#123f73; --red:#dc2626; --green:#16a05a; --navy:#0b2a4f; }
 * { box-sizing: border-box; }
-body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); margin: 0; }
-header { display: flex; gap: 16px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-header b { margin-right: auto; }
-header a { color: var(--fg); text-decoration: none; }
-header a.on { color: var(--accent); font-weight: 600; }
+body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--fg); margin: 0; min-height: 100vh;
+       background: linear-gradient(180deg, #e4ecf6 0, var(--bg) 320px) fixed, var(--bg); }
+header { display: flex; gap: 18px; align-items: center; padding: 12px 26px; color: #fff;
+         background: linear-gradient(90deg, var(--navy), #123f73); box-shadow: 0 2px 12px rgba(11,42,79,.25); }
+header .brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+header .brand img { height: 38px; }
+header .brand b { font-size: 1.45rem; font-weight: 800; color: #fff; }
+header .brand b span { color: #4fd88f; }
+header a { color: #cfe0f3; text-decoration: none; }
+header a:hover { color: #fff; }
+header a.on { color: #fff; font-weight: 600; border-bottom: 2px solid #4fd88f; padding-bottom: 2px; }
+a { color: #1d5596; }
+.card { box-shadow: 0 1px 2px rgba(11,42,79,.06), 0 6px 20px rgba(11,42,79,.07); }
 main { max-width: 1200px; margin: 0 auto; padding: 16px; }
 .muted { color: var(--muted); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 16px; }
-button, input[type=text], input[type=datetime-local] { font: inherit; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+button, input[type=text], input[type=datetime-local], input[type=file] { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: #f4f7fb; color: var(--fg); }
 button { cursor: pointer; background: var(--accent); color: #fff; border: none; }
 button.secondary { background: var(--card); color: var(--fg); border: 1px solid var(--line); }
 table { border-collapse: collapse; width: 100%; font-size: .92rem; }
