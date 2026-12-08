@@ -56,7 +56,15 @@ def _cmd_live(a) -> int:
         cfg.model.weights = a.weights
     if a.device:
         cfg.model.device = a.device
+    _apply_voice(cfg, a)
     return run_window(cfg, show=not a.headless)
+
+
+def _apply_voice(cfg, a) -> None:
+    if getattr(a, "voice", False):
+        cfg.voice.enabled = True
+    if getattr(a, "voice_lang", None):
+        cfg.voice.language = a.voice_lang
 
 
 def _cmd_serve(a) -> int:
@@ -68,6 +76,7 @@ def _cmd_serve(a) -> int:
     if a.live_source is not None:
         cfg.live.source = a.live_source
         cfg.live.autostart = True
+    _apply_voice(cfg, a)
     host = a.host or cfg.server.host
     port = a.port or cfg.server.port
     uvicorn.run(create_app(cfg), host=host, port=port, log_level="info")
@@ -110,6 +119,12 @@ def _cmd_evaluate(a) -> int:
     return eval_main(a)
 
 
+def _voice_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--voice", action="store_true", help="speak warnings (see README 'Voice alerts')")
+    p.add_argument("--voice-lang", choices=["rotate", "gu", "hi", "en"],
+                   help="language of spoken warnings (default: rotate through gu, hi, en)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ppe_detection", description="PPE detection for live and recorded video")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -132,6 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--weights")
     lv.add_argument("--device")
     lv.add_argument("--headless", action="store_true", help="no window; just log violations")
+    _voice_args(lv)
     lv.set_defaults(fn=_cmd_live)
 
     s = sub.add_parser("serve", help="web app: upload videos, watch the live camera")
@@ -139,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host")
     s.add_argument("--port", type=int)
     s.add_argument("--live-source", help="start live monitoring on this source")
+    _voice_args(s)
     s.set_defaults(fn=_cmd_serve)
 
     w = sub.add_parser("weights", help="list, download or export pretrained weights")

@@ -1,0 +1,15 @@
+# Optional: play voice alerts through the Trueview camera's own speaker.
+# Only works if the camera accepts audio over RTSP (ONVIF "backchannel"); not every camera does.
+#
+# 1. Download go2rtc (one file) from https://github.com/AlexxIT/go2rtc/releases and put this file
+#    next to it as go2rtc.yaml. Put the camera's real user, password and address below.
+# 2. Start it: go2rtc.exe   (web page on http://127.0.0.1:1984)
+# 3. On that page, open the "camera" stream and check that it lists a "send" audio track
+#    (the backchannel). If there's none, the camera can't play audio this way: use the TV.
+# 4. In your config: voice.camera_speaker: true, voice.go2rtc_url: http://127.0.0.1:1984
+#
+# The live monitor can then watch go2rtc's copy of the stream (one connection to the camera):
+#   live.source: rtsp://127.0.0.1:8554/camera
+# The stream path differs by camera; scripts/find_camera_stream.py finds the one that works.
+streams:
+  camera: rtsp://USER:PASSWORD@192.168.1.50:554/stream1

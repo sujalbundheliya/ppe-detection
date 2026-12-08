@@ -34,6 +34,12 @@ class LiveItems(BaseModel):
     items: list[str]
 
 
+class LiveVoice(BaseModel):
+    enabled: bool | None = None
+    muted: bool | None = None
+    language: str | None = None  # rotate | gu | hi | en
+
+
 def create_app(cfg: Config, detector=None) -> FastAPI:
     out_root = Path(cfg.output_dir)
     (out_root / "jobs").mkdir(parents=True, exist_ok=True)
@@ -194,6 +200,19 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e))
         return m.status()
+
+    @app.get("/api/live/voice")
+    def live_voice_get() -> dict:
+        """Voice alert settings and the last sentence spoken (the TV banner shows it)."""
+        return get_monitor().voice.state()
+
+    @app.post("/api/live/voice")
+    def live_voice(body: LiveVoice) -> dict:
+        """Switch spoken warnings on or off, mute them, or choose the language."""
+        try:
+            return get_monitor().set_voice(enabled=body.enabled, muted=body.muted, language=body.language)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @app.post("/api/live/stop")
     def live_stop() -> dict:

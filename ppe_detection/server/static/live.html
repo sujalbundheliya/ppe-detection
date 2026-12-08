@@ -90,6 +90,25 @@
   .lp .missing { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
   .lp .missing span { font-size: .78rem; font-weight: 600; padding: 1px 8px; border-radius: 4px; background: #fdecea; color: var(--red); }
   .lp .meta { font-size: .82rem; }
+  /* Voice alerts: switch, mute, language, and the banner over the picture for the TV. */
+  .lp .voice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .lp .voice b { font-size: .95rem; margin-right: 4px; }
+  .lp .voice select { padding: 4px 8px; }
+  .lp .voice button { min-width: 0; padding: 5px 12px; font-weight: 600; }
+  .lp .voice button.off { background: var(--line); color: var(--fg); }
+  .lp #voiceNote { font-size: .82rem; flex-basis: 100%; min-height: 1em; }
+  .lp #voiceNote.bad { color: var(--red); }
+  .lp .say { position: absolute; left: 4%; right: 4%; bottom: 5%; padding: 14px 22px; border-radius: 12px; text-align: center;
+             background: rgba(200, 30, 30, .92); color: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.45);
+             font-family: "Nirmala UI", "Noto Sans Gujarati", "Noto Sans Devanagari", system-ui, sans-serif;
+             transition: opacity .3s; pointer-events: none; }
+  .lp .say.clear { background: rgba(20, 140, 60, .92); }
+  .lp .say.gone { opacity: 0; }
+  .lp .say b { display: block; font-size: clamp(1.3rem, 3.4vw, 3rem); line-height: 1.25; }
+  .lp .say span { display: block; font-size: clamp(.9rem, 1.7vw, 1.5rem); opacity: .9; margin-top: 4px; }
+  .lp .say span:empty { display: none; }
+  .lp .fs { position: absolute; top: 10px; right: 10px; min-width: 0; padding: 4px 10px; font-size: .8rem; background: rgba(0,0,0,.5); color: #fff; }
+  .lp .feed-wrap:fullscreen { border-radius: 0; aspect-ratio: auto; }
   @media (prefers-color-scheme: dark) {
     .lp .pill.ok, .lp .status.done { background: #17301d; border-color: #275c33; }
     .lp .pill.warn { background: #3a2c10; border-color: #6b5220; color: #f0b44a; }
@@ -119,6 +138,17 @@
       <div id="checks" class="checks"></div>
       <div id="detectNote" class="muted"></div>
     </div>
+    <div class="voice">
+      <b>Voice alerts</b>
+      <button id="voiceOn" class="off" title="Speak a warning to the person in front of the camera">Off</button>
+      <button id="voiceMute" class="off" title="Keep the banner on the screen but stay silent">Sound on</button>
+      <label class="muted">Language
+        <select id="voiceLang">
+          <option value="rotate">Take turns</option><option value="gu">ગુજરાતી</option><option value="hi">हिन्दी</option><option value="en">English</option>
+        </select>
+      </label>
+      <span id="voiceNote" class="muted"></span>
+    </div>
   </div>
 
   <div class="tiles">
@@ -135,6 +165,8 @@
       <div class="feed-wrap">
         <img id="feed" alt="Live camera with detections">
         <span id="badge" class="badge" hidden>● LIVE</span>
+        <div id="say" class="say gone"><b id="sayText"></b><span id="sayEn"></span></div>
+        <button id="fs" class="fs" title="Show the picture on the whole screen (Esc to leave)">Full screen</button>
         <div id="overlay" class="overlay"><div id="spin" class="spin" hidden></div><span id="ovText">Stopped. Press Start to watch the camera.</span></div>
       </div>
       <p class="muted hint">Leave Camera source empty to use the server's configured camera. A webcam works with one program at a time, so close the Webcam tab and other camera apps first.</p>
@@ -301,7 +333,50 @@ function render(s) {
   }
 
   $("#counts").textContent = s.violations ? `${s.violations} total · ${s.ongoing || 0} ongoing` : "";
+  renderVoice(s.voice);
 }
+
+// ---- voice alerts: buttons, and a banner over the picture with the sentence just spoken.
+let voice = null, lastSaid = null, sayTimer = null;
+function renderVoice(v) {
+  if (!v) return;
+  voice = v;
+  const on = $("#voiceOn"), mute = $("#voiceMute");
+  on.textContent = v.enabled ? "On" : "Off";
+  on.classList.toggle("off", !v.enabled);
+  mute.textContent = v.muted ? "Muted" : "Sound on";
+  mute.classList.toggle("off", v.muted || !v.enabled);
+  mute.disabled = !v.enabled;
+  if (document.activeElement !== $("#voiceLang")) $("#voiceLang").value = v.language;
+  $("#voiceLang").disabled = !v.enabled;
+  const note = $("#voiceNote");
+  note.classList.toggle("bad", !!v.error);
+  note.textContent = v.error ? v.error
+    : !v.enabled ? "Off: violations are listed but nothing is said."
+    : (v.muted ? "Muted: the banner shows, nothing is played." : "Speaking to the person nearest the camera")
+      + (v.camera_speaker ? ", also through the camera's speaker." : ".");
+  const last = v.last;
+  if (lastSaid === null) { lastSaid = last ? last.seq : 0; return; }  // don't replay an old banner on page load
+  if (last && last.seq !== lastSaid) {
+    lastSaid = last.seq;
+    $("#say").classList.toggle("clear", last.kind === "clear");
+    $("#sayText").textContent = last.text;
+    $("#sayEn").textContent = last.lang === "en" ? "" : last.text_en;
+    $("#say").classList.remove("gone");
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(() => $("#say").classList.add("gone"), last.kind === "clear" ? 4000 : 7000);
+  }
+}
+async function sendVoice(change) {
+  try {
+    const r = await fetch("/api/live/voice", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(change)});
+    if (r.ok) renderVoice(await r.json());
+  } catch {}
+}
+$("#voiceOn").onclick = () => sendVoice({enabled: !(voice && voice.enabled)});
+$("#voiceMute").onclick = () => sendVoice({muted: !(voice && voice.muted)});
+$("#voiceLang").onchange = e => sendVoice({language: e.target.value});
+$("#fs").onclick = () => document.fullscreenElement ? document.exitFullscreen() : $(".feed-wrap").requestFullscreen();
 
 function renderEvents(ev, force) {
   const key = JSON.stringify(ev) + filter;

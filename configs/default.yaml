@@ -88,6 +88,26 @@ live:
   loop_file: true        # replay a video file source when it ends
   webhook_url: null      # optional: POST each new violation as JSON (or PPE_WEBHOOK_URL)
 
+# Spoken warnings in live mode: "Please wear your helmet" in Gujarati, Hindi or English, plus a
+# banner over the live picture. See README "Voice alerts". Needs voice clips (scripts/make_voice_clips.py).
+voice:
+  enabled: false         # or --voice, or the switch on the live page
+  language: rotate       # rotate | gu | hi | en
+  languages: [gu, hi, en]  # order used by rotate
+  clips_dir: voice_clips # <clips_dir>/<language>/<clip>.wav (or PPE_VOICE_CLIPS)
+  muted: false           # start muted; the banner still shows
+  pc_speaker: true       # play on this computer's sound output (the TV over HDMI)
+  camera_speaker: false  # also play through the camera's own speaker via go2rtc (if it supports it)
+  go2rtc_url: null       # e.g. http://127.0.0.1:1984 (or PPE_GO2RTC_URL)
+  go2rtc_stream: camera  # the stream's name in go2rtc.yaml
+  largest_person_only: true  # only speak to the person nearest the camera
+  max_items: 2           # name at most this many missing items in one warning
+  priority: [helmet, vest, goggles, gloves]
+  track_cooldown_s: 20   # same warning to the same person at most this often
+  message_cooldown_s: 6  # same warning to anyone at most this often
+  thank_after_s: 1.5     # "thank you" once a warned person wears what was missing this long
+  gap_s: 0.5             # silence after each sentence
+
 output_dir: outputs
 
 server:

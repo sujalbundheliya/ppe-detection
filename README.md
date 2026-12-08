@@ -82,6 +82,35 @@ If the default model gives fewer than about 8 checks a second, switch to the sma
 
 Tips for the stand: light the area evenly, keep people 1 to 4 metres from the camera so the face and hands are visible, and put real safety goggles and gloves on the table so visitors can try them. Glasses pushed up on the forehead or on the hat count as worn.
 
+## Voice alerts (talking checkpoint)
+
+The live monitor can speak to the person in front of the camera: "Please wear your helmet", in Gujarati, Hindi or English. The same sentence appears as a big banner over the live picture, so the audience at a stand can read it on the TV. When the person puts the missing item on, it says "Thank you, you are safe."
+
+**1. Make the voice clips, once.** The 18 clips (6 sentences in 3 languages) go in `voice_clips/<language>/<clip>.wav`. Either let Microsoft's free neural voices read them (needs internet for this step only):
+
+```bash
+pip install edge-tts
+python scripts/make_voice_clips.py          # writes voice_clips/gu, voice_clips/hi, voice_clips/en
+python scripts/make_voice_clips.py --list   # the sentence each clip says
+```
+
+Or record a person reading the sentences (a phone is fine), name the files `helmet`, `vest`, `gloves`, `goggles`, `glasses` and `clear` in a folder per language, and convert them with `python scripts/make_voice_clips.py --from-recordings my_recordings`. Have a native speaker listen to the Gujarati and Hindi clips before an event.
+
+**2. Run it.**
+
+```bash
+python -m ppe_detection serve --config configs/booth.yaml --live-source 0   # open http://127.0.0.1:8000/live
+python -m ppe_detection live --source 0 --voice --voice-lang gu            # or the desktop window
+```
+
+`configs/booth.yaml` turns voice on and makes violations react faster than on a site (1 s instead of 2 s, and an 8 s cooldown so a visitor can try again). On the live page, the **Voice alerts** row has the on/off switch, **Mute** (the banner keeps showing) and the language: take turns, ગુજરાતી, हिन्दी or English. **Full screen** on the picture fills the TV.
+
+Sound plays on the computer's default output, so set the TV (HDMI) or a USB speaker as the default playback device. On Windows nothing else is needed. On Linux it uses `paplay`, `aplay` or `ffplay`.
+
+**Who it speaks to, and how often.** Only the largest person in view (nearest the camera) is spoken to, so a crowd behind the visitor doesn't set it off. A warning names at most two items, helmet first, then vest, goggles and gloves. Ordinary glasses get "Ordinary glasses are not safety goggles" first. The same warning isn't repeated to the same person within 20 s (15 s at the booth), or to anyone within 6 s. A new sentence replaces one that is still waiting, so the voice never falls behind the picture. All of this is under `voice:` in `configs/default.yaml`.
+
+**Camera speaker (optional, untested).** The Trueview T18161S has a speaker for two-way talk, but its makers document no way for other software to play sound on it. If the camera accepts audio over RTSP (an ONVIF "backchannel"), [go2rtc](https://github.com/AlexxIT/go2rtc) can pass the clips to it: see `configs/go2rtc.example.yaml`, then set `voice.camera_speaker: true` and `voice.go2rtc_url: http://127.0.0.1:1984`. The PC speaker still plays as well. If go2rtc's page shows no "send" audio track for the camera, it can't be done this way, and the TV speaker is the way to go.
+
 ## Using it
 
 ### Web app
@@ -136,6 +165,8 @@ Everything is in `configs/default.yaml`. Pass your own file with `--config my.ya
 | `model.weights` | `sh17-yolov8s` | `sh17-yolov8n`, `sh17-yolov8m`, `voxdroid-yolo26s`, or a path to any YOLO `.pt` or `.onnx` file. |
 | `model.format` | `auto` | `auto` uses the OpenVINO copy when it exists and the device is a CPU; `openvino` makes it if missing; `pt` always uses PyTorch. |
 | `model.device` | `auto` | `cpu`, `cuda:0`, `mps` or `intel:gpu` (OpenVINO only). |
+| `voice.enabled` | `false` | Speak warnings in live mode (also `--voice`, or the switch on the live page). See "Voice alerts". |
+| `voice.language` | `rotate` | `gu`, `hi`, `en`, or `rotate` to take turns. |
 
 ## Models
 

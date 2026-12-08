@@ -74,6 +74,7 @@ class Pipeline:
         on_open: Callable[[ViolationEvent], None] | None = None,
         on_close: Callable[[ViolationEvent], None] | None = None,
         required: list[str] | None = None,
+        on_people: Callable[[float, list[tuple[PersonObs, int]]], None] | None = None,
     ):
         self.cfg = cfg
         self.detector = detector
@@ -87,6 +88,7 @@ class Pipeline:
         self.set_required(cfg.ppe.required if required is None else required)
         self.tracker = make_tracker(cfg, fps)
         self._user_open, self._user_close = on_open, on_close
+        self.on_people = on_people  # sees every analysed frame's people, before violations update
         self.violations = ViolationTracker.from_config(
             cfg.violations,
             source=source_name,
@@ -171,6 +173,11 @@ class Pipeline:
             open_tracks = {tid for _, tid in people if self.violations.is_open(tid)}
             return annotate.draw(frame, raw, self.detector.class_map, people, open_tracks, absent, header)
 
+        if self.on_people is not None:
+            try:
+                self.on_people(t, people)
+            except Exception:  # noqa: BLE001 - a listener must never stop the analysis
+                log.exception("on_people listener failed")
         self.violations.update(t, frame_index, observations, frame=frame, annotate=render)
         open_tracks = {tid for _, tid in people if self.violations.is_open(tid)}
         self._last = (raw, people, open_tracks)

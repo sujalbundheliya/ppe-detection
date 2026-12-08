@@ -97,6 +97,28 @@ class LiveConfig:
 
 
 @dataclass
+class VoiceConfig:
+    """Spoken warnings in live mode ("Please wear your helmet"). See README "Voice alerts"."""
+
+    enabled: bool = False
+    language: str = "rotate"  # rotate | gu | hi | en
+    languages: list[str] = field(default_factory=lambda: ["gu", "hi", "en"])  # rotation order
+    clips_dir: str = "voice_clips"  # WAV files: <clips_dir>/<language>/<clip>.wav
+    muted: bool = False  # start muted (the TV banner still shows)
+    pc_speaker: bool = True  # play on this computer's sound output (the TV over HDMI)
+    camera_speaker: bool = False  # also play through the camera's speaker via go2rtc
+    go2rtc_url: str | None = None  # e.g. http://127.0.0.1:1984
+    go2rtc_stream: str = "camera"  # the stream's name in go2rtc.yaml
+    largest_person_only: bool = True  # only speak to the person nearest the camera
+    max_items: int = 2  # name at most this many items in one warning
+    priority: list[str] = field(default_factory=lambda: ["helmet", "vest", "goggles", "gloves"])
+    track_cooldown_s: float = 20.0  # don't repeat the same warning to the same person sooner
+    message_cooldown_s: float = 6.0  # don't repeat the same warning to anyone sooner
+    thank_after_s: float = 1.5  # say "thank you" once a warned person is compliant this long
+    gap_s: float = 0.5  # silence after each sentence
+
+
+@dataclass
 class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8000
@@ -111,6 +133,7 @@ class Config:
     evidence: EvidenceConfig = field(default_factory=EvidenceConfig)
     video: VideoConfig = field(default_factory=VideoConfig)
     live: LiveConfig = field(default_factory=LiveConfig)
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
     output_dir: str = "outputs"
     server: ServerConfig = field(default_factory=ServerConfig)
 
@@ -139,6 +162,8 @@ ENV_OVERRIDES = {
     "PPE_CAMERA_NAME": ("live", "camera_name"),
     "PPE_WEBHOOK_URL": ("live", "webhook_url"),
     "PPE_OUTPUT_DIR": (None, "output_dir"),
+    "PPE_VOICE_CLIPS": ("voice", "clips_dir"),
+    "PPE_GO2RTC_URL": ("voice", "go2rtc_url"),
 }
 
 
@@ -184,4 +209,6 @@ def load_config(path: str | os.PathLike | None = None, env: dict | None = None) 
     cfg.live.source = str(cfg.live.source)
     cfg.ppe.required = [str(x).strip().lower() for x in cfg.ppe.required]
     cfg.ppe.require_visible = [str(x).strip().lower() for x in cfg.ppe.require_visible]
+    cfg.voice.language = str(cfg.voice.language).strip().lower()
+    cfg.voice.languages = [str(x).strip().lower() for x in cfg.voice.languages]
     return cfg

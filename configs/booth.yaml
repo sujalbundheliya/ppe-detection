@@ -1,0 +1,23 @@
+# Conference booth: one camera, a TV, visitors walking up to be checked.
+# Only what differs from default.yaml is here.
+#   python -m ppe_detection serve --config configs/booth.yaml
+# then open http://127.0.0.1:8000/live on the TV and press Start.
+
+live:
+  camera_name: "Safety checkpoint"
+  sample_fps: 12
+
+violations:
+  min_duration_s: 1.0    # visitors stand still for a few seconds; react faster than on a site
+  gap_tolerance_s: 0.7
+  clear_after_s: 2.0
+  cooldown_s: 8.0        # the same visitor can try again soon after putting the helmet on
+
+voice:
+  enabled: true
+  language: rotate       # Gujarati, then Hindi, then English
+  largest_person_only: true
+  max_items: 2
+  track_cooldown_s: 15
+  message_cooldown_s: 5
+  thank_after_s: 1.0

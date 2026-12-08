@@ -18,8 +18,10 @@ import numpy as np
 
 from .classes import ITEM_LABELS
 from .config import Config
+from .association import PersonObs
 from .pipeline import Pipeline
 from .violations import ViolationEvent
+from .voice import PersonView, VoiceAlerts
 
 log = logging.getLogger(__name__)
 
@@ -141,6 +143,8 @@ class LiveMonitor:
         # What to check, as chosen on the live page; None = cfg.ppe.required.
         self.items: list[str] | None = None
         self._t0 = time.monotonic()
+        # Spoken warnings and the TV banner; off unless voice.enabled (or switched on from the page).
+        self.voice = VoiceAlerts(cfg.voice, Path(cfg.output_dir) / "voice_cache")
 
     # -- control ----------------------------------------------------------------------------
     @property
@@ -198,11 +202,13 @@ class LiveMonitor:
             self.run_dir = Path(self.cfg.output_dir) / "live" / started.strftime("%Y%m%d-%H%M%S")
             self.run_dir.mkdir(parents=True, exist_ok=True)
             self._t0 = time.monotonic()
+            self.voice.reset()
             fps = max(0.5, float(self.cfg.live.sample_fps))
             self.pipeline = Pipeline(
                 self.cfg, self.detector, fps, self.cfg.live.camera_name, self.run_dir,
                 wall_clock=lambda t: (started + timedelta(seconds=t)).isoformat(timespec="seconds"),
                 on_open=self._on_open, on_close=self._on_close, required=self.selected,
+                on_people=self._on_people,
             )
             self.state = "connecting"
             self._threads = [
@@ -270,7 +276,16 @@ class LiveMonitor:
             "detectable": None if self.detector is None else sorted(self.detector.class_map.detectable_items()),
             "violations": total,
             "ongoing": ongoing,
+            "voice": self.voice.state(),
         }
+
+    def set_voice(self, enabled: bool | None = None, muted: bool | None = None,
+                  language: str | None = None) -> dict:
+        """Switch spoken warnings on or off, mute them or pick a language. Applies straight away."""
+        state = self.voice.update(enabled=enabled, muted=muted, language=language)
+        log.info("Voice alerts: %s, %s, language %s", "on" if state["enabled"] else "off",
+                 "muted" if state["muted"] else "sound on", state["language"])
+        return state
 
     def latest_jpeg(self) -> bytes | None:
         return self._jpeg
@@ -413,12 +428,24 @@ class LiveMonitor:
         with open(self.run_dir / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"event": kind, **rec}) + "\n")
 
+    def _on_people(self, t: float, people: list[tuple[PersonObs, int]]) -> None:
+        views = []
+        for p, tid in people:
+            x1, y1, x2, y2 = (float(v) for v in p.box)
+            views.append(PersonView(track_id=tid, area=max(0.0, x2 - x1) * max(0.0, y2 - y1),
+                                    statuses={k: v.status for k, v in p.items.items()}, judged=p.judged))
+        self.voice.observe(t, views)
+
     def _on_open(self, ev: ViolationEvent) -> None:
         rec = self._record(ev)
         with self._lock:
             self.events.append(rec)
         self._write_log("open", rec)
         log.warning("VIOLATION %s: worker T-%d %s", ev.id, ev.track_id, ", ".join(ev.items))
+        try:
+            self.voice.on_violation(ev.track_id, list(ev.items), dict(ev.notes), ev.end_t)
+        except Exception:  # noqa: BLE001 - the alert is still recorded without a voice
+            log.exception("voice alert failed")
         url = self.cfg.live.webhook_url
         if url:
             threading.Thread(target=_post_json, args=(url, rec), daemon=True).start()
