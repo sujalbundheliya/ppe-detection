@@ -23,5 +23,7 @@ venv/
 .env
 # Intel graphics driver compile log (written by OpenVINO on the iGPU)
 kernel.errors.txt
+# Stray copy of the logo; the app uses ppe_detection/server/static/logo.png
+/navisafe.png
 # Evaluation datasets (large, downloaded)
 datasets/

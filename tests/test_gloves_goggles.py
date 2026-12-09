@@ -46,8 +46,10 @@ FACE = ([130, 60, 170, 100], .8, "face")
 EYES = ([132, 70, 168, 82], .8, "glasses")
 
 
-def run(rows, eyewear=None):
+def run(rows, eyewear=None, **ppe):
     cfg = Config()
+    for k, v in ppe.items():
+        setattr(cfg.ppe, k, v)
     xyxy = np.array([r[0] for r in rows], float).reshape(-1, 4)
     conf = np.array([r[1] for r in rows], float)
     cls = np.array([INV[r[2]] for r in rows], int)
@@ -67,6 +69,36 @@ def test_goggles_need_a_visible_face_before_they_are_judged():
 def test_bare_hands_mean_no_gloves():
     (p,) = run([PERSON, ([110, 200, 130, 230], .7, "hands")])
     assert p.items["gloves"].status == MISSING
+
+
+HAND = ([110, 200, 130, 230], .7, "hands")
+
+
+def test_a_bare_hand_box_inside_a_gloves_box_is_a_gloved_hand():
+    (p,) = run([PERSON, HAND, ([108, 198, 134, 234], .7, "gloves")])
+    assert p.items["gloves"].status == OK
+
+
+def test_a_bare_hand_away_from_the_glove_still_counts_as_missing():
+    (p,) = run([PERSON, HAND, ([170, 200, 190, 230], .7, "gloves")])
+    assert p.items["gloves"].status == MISSING
+    (p,) = run([PERSON, HAND, ([108, 198, 134, 234], .7, "gloves")], gloved_hand_overlap=0.0)
+    assert p.items["gloves"].status == MISSING  # check turned off
+
+
+def test_require_head_skips_people_with_no_head_in_view():
+    (p,) = run([PERSON, HAND], require_head=True)
+    assert not p.judged and p.skip_reason == "no head in view"
+    assert p.missing(True) == []
+    (p,) = run([PERSON, HAND])  # off by default
+    assert p.judged and "gloves" in p.missing(True)
+
+
+def test_require_head_judges_people_whose_head_or_helmet_is_seen():
+    for head in (([130, 50, 170, 95], .8, "head"), ([128, 50, 172, 90], .8, "helmet"), FACE):
+        (p,) = run([PERSON, HAND, head], require_head=True)
+        assert p.judged, head[2]
+        assert p.items["gloves"].status == MISSING
 
 
 def test_eyewear_that_looks_like_safety_goggles_counts():

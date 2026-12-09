@@ -167,6 +167,8 @@ Everything is in `configs/default.yaml`. Pass your own file with `--config my.ya
 | `ppe.eyewear_check.threshold` | `0.6` | Higher rejects more ordinary glasses but also some real goggles (see "How well it works"). |
 | `ppe.absent_counts_as_missing` | `true` | Count an item as missing when the model sees neither the item nor a "no item" box. Turn this off for close-up shots where the body is cut off. |
 | `ppe.min_person_height` | `100` | People smaller than this are too far away to judge. |
+| `ppe.require_head` | `false` (`true` in `booth.yaml`) | Only judge people whose head, face, helmet or eyewear is in view. Stops arms and hands near the lens, and heads cut off by the top of the picture, being logged. Turn on for close cameras. |
+| `ppe.gloved_hand_overlap` | `0.3` | A bare-hand box lying this much inside a gloves box counts as a gloved hand (SH17 often marks both). `0` turns it off. |
 | `model.helper_weights` | `auto` | Second model for helmet and vest (`voxdroid-yolo26s` when downloaded). `none` turns it off. |
 | `violations.min_duration_s` | `2.0` | How long an item must be missing before it counts. |
 | `violations.cooldown_s` | `30` | How long before the same worker can raise the same violation again. |
