@@ -1,4 +1,4 @@
-/* Navi.AI (Navisafe) colours: navy shield, green accent. */
+/* VZON.AI (powered by Navisafe) colours: navy shield, green accent. */
 :root { --fg:#0d2240; --muted:#5a6f8c; --line:#d5dfeb; --bg:#eef3f9; --card:#ffffff; --accent:#123f73; --red:#dc2626; --green:#16a05a; --navy:#0b2a4f; }
 * { box-sizing: border-box; }
 body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--fg); margin: 0; min-height: 100vh;

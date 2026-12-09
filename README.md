@@ -1,7 +1,9 @@
 .\.venv\Scripts\Activate.ps1
 python -m ppe_detection serve
 
-# PPE detection
+# VZON.AI PPE detection
+
+*Powered by Navisafe.*
 
 Checks workers for a hard hat, a high-visibility vest, gloves and safety goggles. It uses free, pretrained models, so nothing needs training. Ordinary glasses and sunglasses don't count as safety goggles: every pair of eyewear gets a second look from a pretrained image model before it counts.
 
@@ -111,7 +113,7 @@ Sound plays on the computer's default output, so set the TV (HDMI) or a USB spea
 
 **Camera speaker (optional, untested).** The Trueview T18161S has a speaker for two-way talk, but its makers document no way for other software to play sound on it. If the camera accepts audio over RTSP (an ONVIF "backchannel"), [go2rtc](https://github.com/AlexxIT/go2rtc) can pass the clips to it: see `configs/go2rtc.example.yaml`, then set `voice.camera_speaker: true` and `voice.go2rtc_url: http://127.0.0.1:1984`. The PC speaker still plays as well. If go2rtc's page shows no "send" audio track for the camera, it can't be done this way, and the TV speaker is the way to go.
 
-### On the TV (Navi.AI live monitor)
+### On the TV (VZON.AI live monitor)
 
 Open `http://127.0.0.1:8000/live` on the PC connected to the TV, set things up, then press **TV mode** (or the F key). The page goes full screen with just the camera, a big **All clear / PPE missing** verdict, an item-by-item checklist for the person nearest the camera, the visit counts and the latest violations. Move the mouse to get the **Exit TV mode** button back, or press Esc. `http://127.0.0.1:8000/live?tv=1` opens straight in the TV layout (press F for full screen).
 

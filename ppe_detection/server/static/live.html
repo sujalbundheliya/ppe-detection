@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Navi.AI · PPE Safety Monitor</title>
+<title>VZON.AI · PPE Safety Monitor</title>
 <link rel="icon" type="image/png" href="/static/logo.png">
 <style>
-/* Navi.AI live monitor: light theme with Navisafe dark blue. Readable from across a hall.
+/* VZON.AI live monitor: light theme with Navisafe dark blue. Readable from across a hall.
    Self-contained on purpose: a cached style.css can never break the booth screen. */
 :root {
   --bg: #eef3f9; --surface: #ffffff; --soft: #f4f7fb; --line: #d5dfeb; --line2: #e6edf5;
@@ -242,7 +242,7 @@ body.tv:not(.mouse) { cursor: none; }
 <header class="top">
   <div class="brand">
     <img src="/static/logo.png" alt="Navisafe">
-    <div><div class="wordmark">Navi<span>.AI</span></div><div class="tagline">PPE Safety Monitor</div></div>
+    <div><div class="wordmark">VZON<span>.AI</span></div><div class="tagline">Powered by Navisafe</div></div>
   </div>
   <span id="chip" class="chip"><i></i><span>Stopped</span></span>
   <div class="spacer"></div>
@@ -316,7 +316,7 @@ body.tv:not(.mouse) { cursor: none; }
   <aside class="side">
     <div class="tvbrand">
       <img src="/static/logo.png" alt="Navisafe">
-      <div><div class="wordmark">Navi<span>.AI</span></div><div class="tagline">PPE Safety Monitor</div></div>
+      <div><div class="wordmark">VZON<span>.AI</span></div><div class="tagline">Powered by Navisafe</div></div>
       <div class="clock"><b class="clockT">--:--:--</b><small class="clockD"></small></div>
     </div>
 
@@ -662,7 +662,7 @@ async function poll() {
     if (!busy) render(s);
     renderEvents(ev);
   } catch {
-    if (!busy) render({...cur, state: "error", error: "Server not reachable. Is the Navi.AI server running?"});
+    if (!busy) render({...cur, state: "error", error: "Server not reachable. Is the VZON.AI server running?"});
   }
   pollTimer = setTimeout(poll, cur.state === "stopped" ? 1500 : 500);
 }

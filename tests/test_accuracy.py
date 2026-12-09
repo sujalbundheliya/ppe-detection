@@ -145,7 +145,7 @@ def test_another_source_does_not_borrow_the_configured_camera_name(tmp_path):
     cfg = Config()
     cfg.output_dir = str(tmp_path / "out")
     cfg.live.source = "rtsp://cam/stream"
-    cfg.live.camera_name = "Navi AI"
+    cfg.live.camera_name = "VZON AI"
     m = LiveMonitor(cfg, detector=FakeDetector())
     video = make_video(tmp_path / "clip.mp4", seconds=1)
     m.start(source=str(video))

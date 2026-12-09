@@ -201,7 +201,7 @@ def test_voice_api(tmp_path):
     assert c.get("/api/live/status").json()["voice"]["enabled"] is True
     assert c.post("/api/live/voice", json={"language": "fr"}).status_code == 400
     page = c.get("/live").text
-    assert "swVoice" in page and "Navi" in page
+    assert "swVoice" in page and "VZON<span>.AI" in page and "Powered by Navisafe" in page
 
 
 def test_booth_config_and_cli_flags():

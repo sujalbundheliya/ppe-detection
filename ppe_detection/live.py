@@ -545,7 +545,7 @@ def run_window(cfg: Config, show: bool = True) -> int:
                 jpg = mon.latest_jpeg()
                 if jpg:
                     img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
-                    cv2.imshow("PPE detection", img)
+                    cv2.imshow("VZON.AI PPE detection", img)
                 if cv2.waitKey(30) & 0xFF == ord("q"):
                     break
             else:
