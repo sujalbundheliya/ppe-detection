@@ -58,6 +58,20 @@ ppe:
   require_head: false
   # A bare-hand box overlapping a gloves box this much (share of the hand) counts as gloved.
   gloved_hand_overlap: 0.3
+  # Once an item is seen worn on a person, count it as worn for this long even when the detector
+  # loses it for a moment (it often does on a vest or helmet in single frames). 0 = off.
+  worn_memory_s: 3.0
+  # Second detector run on a close crop of the person nearest the camera (adds the PPE found
+  # there). Finds gloves, white helmets and mesh vests far more often; doubles the model time.
+  zoom_nearest: false
+  # Recognise the event's own kit by colour (see configs/booth.yaml): a "bare hand" in glove
+  # colour is gloved, vest colour across the chest is the vest. HSV ranges, OpenCV scale.
+  colour_check:
+    enabled: false
+    glove_hsv: [[3, 150, 120], [22, 255, 255]]   # orange nitrile
+    glove_min_share: 0.12
+    vest_hsv: [[28, 90, 120], [55, 255, 255]]    # fluorescent lime
+    vest_min_share: 0.08
   # A "NO-Hardhat"-style box with no person around it gets a person box built around it,
   # so close-up shots where the person detector misses still produce violations.
   orphan_negatives_as_people: true
@@ -79,6 +93,10 @@ tracking:
   activation_threshold: 0.35
   high_conf_threshold: 0.5
   lost_buffer_s: 2.0
+  # A new tracker number on someone who looks like (size, clothes colours) a person not seen for
+  # at most this long keeps that person's number: no second violation after turning round. 0 = off.
+  same_person_s: 0
+  same_person_similarity: 0.75
 
 evidence:
   crop_padding: 0.25     # extra margin around the person crop, as a share of box size

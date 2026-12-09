@@ -5,18 +5,32 @@
 
 live:
   camera_name: "Safety checkpoint"
-  sample_fps: 12
+  sample_fps: 10         # each frame gets a second, closer look: ~8 checks a second on the iGPU
+
+model:
+  helper_weights: auto   # voxdroid finds vests and white helmets SH17 misses at this distance
 
 ppe:
   # The booth camera is close: arms, hands and shoulders reach the lens and heads leave the top
   # of the picture. Only judge people whose head is in view.
   require_head: true
+  # Second look at the visitor nearest the camera: gloves, the white helmet and the mesh vest
+  # are found far more often in a close crop than in the full 2304x1296 picture.
+  zoom_nearest: true
+  worn_memory_s: 3.0     # seen wearing it a moment ago = still wearing it
+  # The kit used at the booth: orange nitrile gloves and a fluorescent lime mesh vest. A "bare
+  # hand" in glove orange is a gloved hand; lime across the chest is the vest.
+  colour_check:
+    enabled: true
+
+tracking:
+  same_person_s: 6       # a visitor who turns round or is hidden for a moment keeps their number
 
 violations:
   min_duration_s: 1.0    # visitors stand still for a few seconds; react faster than on a site
   gap_tolerance_s: 0.7
   clear_after_s: 2.0
-  cooldown_s: 8.0        # the same visitor can try again soon after putting the helmet on
+  cooldown_s: 60.0       # one violation per visitor: no second alert for the same person
 
 voice:
   enabled: true

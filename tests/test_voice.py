@@ -195,7 +195,8 @@ def test_voice_api(tmp_path):
 
 def test_booth_config_and_cli_flags():
     cfg = load_config(ROOT / "configs" / "booth.yaml", env={})
-    assert cfg.voice.enabled and cfg.violations.cooldown_s == 8.0
+    assert cfg.voice.enabled and cfg.violations.cooldown_s == 60.0  # one violation per visitor
+    assert cfg.ppe.zoom_nearest and cfg.ppe.colour_check.enabled and cfg.tracking.same_person_s == 6
     assert load_config(ROOT / "configs" / "default.yaml", env={}).voice.enabled is False
     from ppe_detection.cli import _apply_voice, build_parser
 

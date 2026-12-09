@@ -171,6 +171,10 @@ Everything is in `configs/default.yaml`. Pass your own file with `--config my.ya
 | `ppe.min_person_height` | `100` | People smaller than this are too far away to judge. |
 | `ppe.require_head` | `false` (`true` in `booth.yaml`) | Only judge people whose head, face, helmet or eyewear is in view. Stops arms and hands near the lens, and heads cut off by the top of the picture, being logged. Turn on for close cameras. |
 | `ppe.gloved_hand_overlap` | `0.3` | A bare-hand box lying this much inside a gloves box counts as a gloved hand (SH17 often marks both). `0` turns it off. |
+| `ppe.worn_memory_s` | `3.0` | An item seen worn on a person still counts as worn for this long when the model loses it for a moment. Stops "no vest" alerts on people wearing a vest. `0` turns it off. |
+| `ppe.zoom_nearest` | `false` (`true` in `booth.yaml`) | Look a second time, closer, at the person nearest the camera. Finds gloves, white helmets and mesh vests far more often; doubles the model time (about 8 checks a second on the iGPU). |
+| `ppe.colour_check` | off (on in `booth.yaml`) | Recognise the event's own kit by colour: a "bare hand" in glove orange is gloved, fluorescent lime across the chest is the vest. Colour ranges are in `configs/default.yaml`; change them if the kit changes. |
+| `tracking.same_person_s` | `0` (`6` in `booth.yaml`) | A person who turns round or is hidden for a moment gets a new tracker number; one who looks the same (size, clothes colours) within this long keeps their old number, so they get one violation and one voice warning, not one per number. |
 | `model.helper_weights` | `auto` | Second model for helmet and vest (`voxdroid-yolo26s` when downloaded). `none` turns it off. |
 | `violations.min_duration_s` | `2.0` | How long an item must be missing before it counts. |
 | `violations.cooldown_s` | `30` | How long before the same worker can raise the same violation again. |

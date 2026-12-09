@@ -45,6 +45,22 @@ class EyewearConfig:
 
 
 @dataclass
+class ColourCheckConfig:
+    """Recognise the exact PPE used at an event by its colour, where the detector is unsure.
+    Colours are OpenCV HSV ranges [[h, s, v] low, [h, s, v] high] (h 0-180, s and v 0-255)."""
+
+    enabled: bool = False
+    # A "bare hand" box this much in glove colour is a gloved hand (default: orange nitrile palms;
+    # bare skin under office light measured 0.00-0.10 of this orange, the gloves 0.13-0.45).
+    glove_hsv: list[list[int]] = field(default_factory=lambda: [[3, 150, 120], [22, 255, 255]])
+    glove_min_share: float = 0.12
+    # A chest this much in vest colour is wearing the vest (default: fluorescent lime; measured
+    # 0.11-0.36 with the vest on, 0.00-0.02 without).
+    vest_hsv: list[list[int]] = field(default_factory=lambda: [[28, 90, 120], [55, 255, 255]])
+    vest_min_share: float = 0.08
+
+
+@dataclass
 class PPEConfig:
     required: list[str] = field(default_factory=lambda: ["helmet", "vest", "gloves", "goggles"])
     thresholds: Thresholds = field(default_factory=Thresholds)
@@ -61,6 +77,13 @@ class PPEConfig:
     # A bare-hand box that overlaps a gloves box this much (share of the hand box) is a gloved
     # hand: SH17 often fires both on one glove. 0 = off.
     gloved_hand_overlap: float = 0.3
+    # Once an item is seen worn on a person, count it as worn for this long even when the detector
+    # loses it for a moment (it often does on a vest or helmet in single frames). 0 = off.
+    worn_memory_s: float = 3.0
+    # Run the detector a second time on a close crop of the person nearest the camera and add the
+    # PPE it finds there. Gloves, a white helmet and a mesh vest are found far more often, at the
+    # cost of a second model run per frame. Best for a close camera such as the booth.
+    zoom_nearest: bool = False
     orphan_negatives_as_people: bool = True
     # Two person boxes that overlap this much (share of the smaller box) are one person; without
     # this a close-up face and the whole body become two workers with two violations. 0 = off.
@@ -70,6 +93,7 @@ class PPEConfig:
     # A person whose box centre falls inside is drawn grey and ignored.
     ignore_zones: list[list[float]] = field(default_factory=list)
     eyewear_check: EyewearConfig = field(default_factory=EyewearConfig)
+    colour_check: ColourCheckConfig = field(default_factory=ColourCheckConfig)
 
 
 @dataclass
@@ -86,6 +110,11 @@ class TrackingConfig:
     activation_threshold: float = 0.35
     high_conf_threshold: float = 0.5
     lost_buffer_s: float = 2.0
+    # A new tracker number on someone who looks like a person not seen for at most this long
+    # (similar size, clothes colours) keeps that person's number, so turning round doesn't start a
+    # new violation. 0 = off. same_person_similarity: 0..1, higher = stricter.
+    same_person_s: float = 0.0
+    same_person_similarity: float = 0.75
 
 
 @dataclass

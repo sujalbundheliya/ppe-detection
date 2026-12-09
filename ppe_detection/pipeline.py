@@ -15,8 +15,10 @@ import supervision as sv
 
 from . import annotate
 from .association import PersonObs, associate
+from .classes import PART, PERSON, POSITIVE
 from .config import Config
 from .detector import RawDetections
+from .stability import PersonMemory
 from .violations import Observation, ViolationEvent, ViolationTracker
 
 log = logging.getLogger(__name__)
@@ -88,6 +90,7 @@ class Pipeline:
         self.eyewear = None
         self.set_required(cfg.ppe.required if required is None else required)
         self.tracker = make_tracker(cfg, fps)
+        self.memory = PersonMemory.from_config(cfg)  # one number per real person, recently seen PPE
         self._user_open, self._user_close = on_open, on_close
         self.on_people = on_people  # sees every analysed frame's people, before violations update
         self.violations = ViolationTracker.from_config(
@@ -138,8 +141,42 @@ class Pipeline:
             self._user_close(ev)
 
     # -- per frame --------------------------------------------------------------------------
+    def _zoom(self, frame: np.ndarray, raw: RawDetections) -> RawDetections:
+        """Look again, closer, at the person nearest the camera, and add the PPE (and face, head,
+        hands) found there. Only "worn" boxes are added: a second look is there to find what the
+        full picture missed, not to add doubts about what it found."""
+        cm, th = self.detector.class_map, self.cfg.ppe.thresholds
+        best = None
+        for b, c in ((b, c) for b, c, k in zip(raw.xyxy, raw.conf, raw.class_id)
+                     if (r := cm.roles.get(int(k))) is not None and r.role == PERSON and c >= th.person):
+            a = float((b[2] - b[0]) * (b[3] - b[1]))
+            if best is None or a > best[0]:
+                best = (a, b)
+        if best is None:
+            return raw
+        h, w = frame.shape[:2]
+        x1, y1, x2, y2 = (float(v) for v in best[1])
+        px, py = 0.08 * (x2 - x1), 0.05 * (y2 - y1)
+        x1, y1 = int(max(0, x1 - px)), int(max(0, y1 - py))
+        x2, y2 = int(min(w, x2 + px)), int(min(h, y2 + py))
+        if (x2 - x1) < 32 or (y2 - y1) < 32 or (x2 - x1) * (y2 - y1) > 0.75 * w * h:
+            return raw  # nothing to gain: the person already fills the picture
+        z = self.detector.detect(np.ascontiguousarray(frame[y1:y2, x1:x2]))
+        keep = [i for i, k in enumerate(z.class_id)
+                if (r := cm.roles.get(int(k))) is not None and r.role in (POSITIVE, PART)]
+        if not keep:
+            return raw
+        boxes = z.xyxy[keep] + np.array([x1, y1, x1, y1], float)
+        return RawDetections(np.concatenate([raw.xyxy, boxes]), np.concatenate([raw.conf, z.conf[keep]]),
+                             np.concatenate([raw.class_id, z.class_id[keep]]))
+
     def process(self, frame: np.ndarray, t: float, frame_index: int, header: str = "") -> FrameResult:
         raw = self.detector.detect(frame)
+        if self.cfg.ppe.zoom_nearest:
+            try:
+                raw = self._zoom(frame, raw)
+            except Exception:  # noqa: BLE001 - the full-picture answer is still good
+                log.exception("zoom pass failed")
         persons = associate(
             raw.xyxy, raw.conf, raw.class_id, self.detector.class_map, self.cfg.ppe,
             self.required, frame.shape[:2], frame=frame, eyewear=self.eyewear, t=t,
@@ -157,7 +194,7 @@ class Pipeline:
                 for idx, tid in zip(tracked.data["idx"], tracked.tracker_id):
                     ids[int(idx)] = int(tid) + 1 if int(tid) >= 0 else -1  # number workers from 1
 
-        people = list(zip(persons, ids))
+        people = self.memory.resolve(t, frame, list(zip(persons, ids)))
         absent = self.cfg.ppe.absent_counts_as_missing
         observations = []
         for p, tid in people:

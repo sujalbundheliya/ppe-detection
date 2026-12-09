@@ -116,6 +116,9 @@ class ViolationTracker:
         self.on_update = on_update  # an open event gained items: (event, the new items)
         self.wall_clock = wall_clock or (lambda t: None)
         self.tracks: dict[int, _TrackState] = {}
+        # Cooldowns of people who left the picture, so someone who steps out and back in (and is
+        # recognised as the same person) doesn't raise a second violation straight away.
+        self._cooldowns: dict[int, float] = {}
         self.events: list[ViolationEvent] = []
         self._next_id = 1
 
@@ -153,6 +156,7 @@ class ViolationTracker:
             st = self.tracks.get(obs.track_id)
             if st is None:
                 st = self.tracks[obs.track_id] = _TrackState(last_seen=t)
+                st.cooldown_until = self._cooldowns.pop(obs.track_id, -1e9)
             st.last_seen = t
             missing = set(obs.missing)
 
@@ -210,7 +214,11 @@ class ViolationTracker:
             if t - st.last_seen >= self.lost_after_s:
                 if st.event is not None:
                     self._close(st, t)
+                if st.cooldown_until > t:
+                    self._cooldowns[tid] = st.cooldown_until
                 del self.tracks[tid]
+        for tid in [tid for tid, until in self._cooldowns.items() if until <= t]:
+            del self._cooldowns[tid]
 
     def _offer_evidence(self, ev, obs, t, frame_index, frame, annotated) -> None:
         ev.max_confidence = max(ev.max_confidence, obs.confidence)

@@ -100,6 +100,27 @@ def _covered(a: np.ndarray, b: np.ndarray) -> float:
     return inter / area if area > 0 else 0.0
 
 
+def colour_share(frame: np.ndarray, box, hsv_range) -> float:
+    """Share of the pixels in ``box`` whose colour lies in ``hsv_range`` ([[h,s,v], [h,s,v]])."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    x1, y1 = int(max(0, box[0])), int(max(0, box[1]))
+    x2, y2 = int(min(w, box[2])), int(min(h, box[3]))
+    if x2 - x1 < 2 or y2 - y1 < 2:
+        return 0.0
+    hsv = cv2.cvtColor(np.ascontiguousarray(frame[y1:y2, x1:x2]), cv2.COLOR_BGR2HSV)
+    lo, hi = (tuple(int(v) for v in r) for r in hsv_range)
+    return float((cv2.inRange(hsv, lo, hi) > 0).mean())
+
+
+def chest(box: np.ndarray) -> np.ndarray:
+    """Where a vest is on a person box: the middle 70% of the width, 20-75% of the height."""
+    x1, y1, x2, y2 = (float(v) for v in box)
+    w, h = x2 - x1, y2 - y1
+    return np.array([x1 + 0.15 * w, y1 + 0.2 * h, x2 - 0.15 * w, y1 + 0.75 * h])
+
+
 def merge_people(persons: list[PersonObs], overlap: float) -> list[PersonObs]:
     """Merge person boxes that are really one person: a box that lies mostly (``overlap`` of its
     area) inside another. The merged box is their union, with the higher confidence."""
@@ -176,6 +197,14 @@ def associate(
         ppe = [e for e in ppe if not (e[2] == NEGATIVE and e[3] == "gloves"
                                       and any(_covered(e[0], g) >= overlap for g in gloves))]
 
+    cc = getattr(cfg, "colour_check", None)
+    use_colour = bool(cc is not None and cc.enabled and frame is not None)
+    if use_colour and "gloves" in required:
+        # A "bare hand" in the event's glove colour is a gloved hand.
+        ppe = [(b, c, POSITIVE, it) if (k == NEGATIVE and it == "gloves"
+                                        and colour_share(frame, b, cc.glove_hsv) >= cc.glove_min_share)
+               else (b, c, k, it) for b, c, k, it in ppe]
+
     if eyewear is not None and frame is not None and "goggles" in required:
         idx = [i for i, (_, _, k, it) in enumerate(ppe) if k == POSITIVE and it == "goggles"]
         if idx:
@@ -217,6 +246,14 @@ def associate(
                 )
                 assigned.append([(c, kind, item)])
                 person_notes.append({})
+
+    if use_colour and "vest" in required:
+        # The event's vest colour across the chest means the vest is on, whatever the detector says.
+        for p, hits in zip(persons, assigned):
+            if p.synthetic or any(i == "vest" and k == POSITIVE for _, k, i in hits):
+                continue
+            if colour_share(frame, chest(p.box), cc.vest_hsv) >= cc.vest_min_share:
+                hits.append((0.95, POSITIVE, "vest"))  # outweighs a "no vest" box
 
     need_visible = set(cfg.require_visible)
     for p, hits, pn in zip(persons, assigned, person_notes):

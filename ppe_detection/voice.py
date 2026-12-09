@@ -38,6 +38,7 @@ from typing import Callable
 import numpy as np
 
 from .config import VoiceConfig
+from .stability import appearance, similarity  # noqa: F401 - live.py imports appearance from here
 
 log = logging.getLogger(__name__)
 
@@ -117,34 +118,6 @@ class Utterance:
         return {"kind": self.kind, "lang": self.lang, "clips": self.clips, "items": self.items,
                 "track_id": self.track_id, "person": self.person, "text": self.text, "text_en": self.text_en,
                 "at": self.at, "seq": self.seq}
-
-
-def appearance(frame: np.ndarray, box) -> np.ndarray | None:
-    """A colour fingerprint of a person (hue/saturation histogram of the middle of their box), used
-    to tell whether a new track is the same person the tracker just lost. None if the box is empty."""
-    import cv2
-
-    h, w = frame.shape[:2]
-    x1, y1, x2, y2 = (float(v) for v in box)
-    bw, bh = x2 - x1, y2 - y1
-    # The middle 60% of the width and 10-75% of the height: head and body, little background.
-    cx1, cx2 = int(max(0, x1 + 0.2 * bw)), int(min(w, x2 - 0.2 * bw))
-    cy1, cy2 = int(max(0, y1 + 0.1 * bh)), int(min(h, y1 + 0.75 * bh))
-    if cx2 - cx1 < 4 or cy2 - cy1 < 4:
-        return None
-    hsv = cv2.cvtColor(np.ascontiguousarray(frame[cy1:cy2, cx1:cx2]), cv2.COLOR_BGR2HSV)
-    hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
-    cv2.normalize(hist, hist)
-    return hist.astype(np.float32)
-
-
-def similarity(a: np.ndarray | None, b: np.ndarray | None) -> float | None:
-    """How alike two appearance() fingerprints are: 1 = same colours, 0 or less = unrelated."""
-    if a is None or b is None:
-        return None
-    import cv2
-
-    return float(cv2.compareHist(a, b, cv2.HISTCMP_CORREL))
 
 
 @dataclass
