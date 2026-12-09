@@ -3,10 +3,12 @@
 Two parts:
 
 * ``Announcer`` decides *whether* and *what* to say. It is pure logic with the time passed in,
-  so it is easy to test: speak when a violation opens for the person at the checkpoint (the
-  largest person in view), name at most ``max_items`` items, never repeat the same warning to the
-  same person within ``track_cooldown_s`` or to anyone within ``message_cooldown_s``, and say
-  "thank you" once a warned person is wearing what was missing.
+  so it is easy to test. Each person is warned once: when a violation opens for the person at the
+  checkpoint (the largest person in view), it names at most ``max_items`` items (the rest in one
+  follow-up sentence), and says "thank you" at most once, when they wear what was missing. It
+  never warns the same person again while they stay in view, even if the tracker loses them and
+  gives them a new number: a new track that looks like someone who just vanished (clothes colours,
+  size) is taken to be them. A new person gets their own warning.
 * ``Speaker`` plays what the announcer chose, one sentence at a time, on a background thread:
   through the PC's sound output (the TV over HDMI, or a USB speaker), and optionally through the
   camera's own speaker via a go2rtc server, if the camera accepts audio that way.
@@ -32,6 +34,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
+
+import numpy as np
 
 from .config import VoiceConfig
 
@@ -81,6 +85,14 @@ class PersonView:
     statuses: dict[str, str] = field(default_factory=dict)  # item -> "ok" / "missing" / ...
     judged: bool = True
     missing: list[str] | None = None  # items counted as missing (None: those with status "missing")
+    box: tuple[float, float, float, float] | None = None  # x1, y1, x2, y2 in pixels
+    look: np.ndarray | None = None  # appearance() of the person, to recognise them under a new track
+
+    @property
+    def centre(self) -> tuple[float, float] | None:
+        if self.box is None:
+            return None
+        return ((self.box[0] + self.box[2]) / 2, (self.box[1] + self.box[3]) / 2)
 
     def missing_now(self) -> list[str]:
         if self.missing is not None:
@@ -99,18 +111,60 @@ class Utterance:
     text_en: str
     at: str  # wall-clock time, ISO
     seq: int = 0
+    person: int = 0  # the announcer's number for the real person (stays the same across track numbers)
 
     def to_dict(self) -> dict:
         return {"kind": self.kind, "lang": self.lang, "clips": self.clips, "items": self.items,
-                "track_id": self.track_id, "text": self.text, "text_en": self.text_en,
+                "track_id": self.track_id, "person": self.person, "text": self.text, "text_en": self.text_en,
                 "at": self.at, "seq": self.seq}
 
 
+def appearance(frame: np.ndarray, box) -> np.ndarray | None:
+    """A colour fingerprint of a person (hue/saturation histogram of the middle of their box), used
+    to tell whether a new track is the same person the tracker just lost. None if the box is empty."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = (float(v) for v in box)
+    bw, bh = x2 - x1, y2 - y1
+    # The middle 60% of the width and 10-75% of the height: head and body, little background.
+    cx1, cx2 = int(max(0, x1 + 0.2 * bw)), int(min(w, x2 - 0.2 * bw))
+    cy1, cy2 = int(max(0, y1 + 0.1 * bh)), int(min(h, y1 + 0.75 * bh))
+    if cx2 - cx1 < 4 or cy2 - cy1 < 4:
+        return None
+    hsv = cv2.cvtColor(np.ascontiguousarray(frame[cy1:cy2, cx1:cx2]), cv2.COLOR_BGR2HSV)
+    hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
+    cv2.normalize(hist, hist)
+    return hist.astype(np.float32)
+
+
+def similarity(a: np.ndarray | None, b: np.ndarray | None) -> float | None:
+    """How alike two appearance() fingerprints are: 1 = same colours, 0 or less = unrelated."""
+    if a is None or b is None:
+        return None
+    import cv2
+
+    return float(cv2.compareHist(a, b, cv2.HISTCMP_CORREL))
+
+
 @dataclass
-class _Warned:
-    items: list[str]  # every item named to this person so far
-    lang: str
+class _Person:
+    """One real person, who may have had several track numbers."""
+
+    pid: int
     seen_t: float
+    tracks: set[int] = field(default_factory=set)
+    box: tuple[float, float, float, float] | None = None
+    area: float = 0.0
+    look: np.ndarray | None = None
+    # waiting for a first warning: items -> notes (a violation is open, but they weren't the
+    # person at the checkpoint yet, or the same sentence was said to someone a moment ago)
+    due: list[str] = field(default_factory=list)
+    due_notes: dict[str, str] = field(default_factory=dict)
+    # set once warned
+    warned: bool = False
+    items: list[str] = field(default_factory=list)  # every item named to this person so far
+    lang: str = "en"
     said_t: float = 0.0  # when the last sentence to this person was said
     pending: list[str] = field(default_factory=list)  # missing items not named yet (beyond max_items)
     notes: dict[str, str] = field(default_factory=dict)
@@ -128,19 +182,20 @@ class Announcer:
         self.language = cfg.language if cfg.language in PHRASES or cfg.language == "rotate" else "rotate"
         self._turn = 0
         self._lock = threading.Lock()
-        self.largest: int | None = None
-        self.warned: dict[int, _Warned] = {}
-        self.by_track: dict[tuple, float] = {}
+        self.largest: int | None = None  # person id (pid) of the person at the checkpoint
+        self.people: dict[int, _Person] = {}
+        self.track_pid: dict[int, int] = {}  # tracker number -> person id
         self.by_message: dict[tuple, float] = {}
         self.last: Utterance | None = None
         self._seq = 0
+        self._next_pid = 1
 
     def reset(self) -> None:
         """New run: forget people (track numbers restart) but keep the language settings."""
         with self._lock:
             self.largest = None
-            self.warned.clear()
-            self.by_track.clear()
+            self.people.clear()
+            self.track_pid.clear()
             self.by_message.clear()
             self.last = None
 
@@ -158,8 +213,9 @@ class Announcer:
 
     def _say(self, kind: str, lang: str, clips: list[str], items: list[str], tid: int) -> Utterance:
         self._seq += 1
+        pid = self.track_pid.get(tid, 0)
         u = Utterance(
-            kind=kind, lang=lang, clips=clips, items=items, track_id=tid,
+            kind=kind, lang=lang, clips=clips, items=items, track_id=tid, person=pid,
             text=" ".join(PHRASES[lang][c] for c in clips),
             text_en=" ".join(PHRASES["en"][c] for c in clips),
             at=self.now().isoformat(timespec="seconds"), seq=self._seq,
@@ -168,74 +224,161 @@ class Announcer:
         self.emit(u)
         return u
 
+    # -- who is who -------------------------------------------------------------------------
+    def _match(self, v: PersonView, t: float, in_view: set[int]) -> _Person | None:
+        """The remembered person a new track most likely is, or None for a new person. Only people
+        none of whose tracks are in view now are candidates, so two people never become one."""
+        best, best_score = None, 0.0
+        for p in self.people.values():
+            if p.tracks & in_view or t - p.seen_t > self.cfg.remember_s:
+                continue
+            if p.area > 0 and v.area > 0 and not 0.4 <= v.area / p.area <= 2.5:
+                continue  # much nearer or farther than a moment ago: someone else
+            sim = similarity(v.look, p.look)
+            if sim is not None:
+                if sim >= self.cfg.same_person_similarity and sim > best_score:
+                    best, best_score = p, sim
+            elif p.box is not None and v.box is not None and t - p.seen_t <= 1.5:
+                # No picture to compare: only a track that restarts right where the old one ended.
+                score = _iou(p.box, v.box)
+                if score >= 0.5 and score > best_score:
+                    best, best_score = p, score
+        return best
+
+    def _person(self, v: PersonView, t: float, in_view: set[int]) -> _Person:
+        pid = self.track_pid.get(v.track_id)
+        p = self.people.get(pid) if pid is not None else None
+        if p is None:
+            p = self._match(v, t, in_view)
+            if p is None:
+                p = _Person(pid=self._next_pid, seen_t=t)
+                self._next_pid += 1
+                self.people[p.pid] = p
+            elif p.warned:
+                log.info("Track T-%d looks like person %d (was T-%s); not warning again",
+                         v.track_id, p.pid, ",".join(map(str, sorted(p.tracks))))
+            p.tracks.add(v.track_id)
+            self.track_pid[v.track_id] = p.pid
+        p.seen_t = t
+        p.box, p.area = v.box, v.area
+        if v.look is not None:  # follow slow changes (light, turning round), keep the first look mostly
+            p.look = v.look if p.look is None else (0.8 * p.look + 0.2 * v.look).astype(np.float32)
+        return p
+
+    def _pid(self, track_id: int) -> _Person | None:
+        pid = self.track_pid.get(track_id)
+        return None if pid is None else self.people.get(pid)
+
     # -- inputs -----------------------------------------------------------------------------
     def observe(self, t: float, people: list[PersonView]) -> None:
         """Called with every analysed frame, before violations are updated."""
         with self._lock:
-            judged = [p for p in people if p.track_id >= 0 and p.judged]
-            self.largest = max(judged, key=lambda p: p.area).track_id if judged else None
-            for p in judged:
-                w = self.warned.get(p.track_id)
-                if w is None or w.thanked:
+            judged = [v for v in people if v.track_id >= 0 and v.judged]
+            in_view = {v.track_id for v in people if v.track_id >= 0}
+            pairs = [(v, self._person(v, t, in_view)) for v in judged]
+            self.largest = max(pairs, key=lambda vp: vp[0].area)[1].pid if pairs else None
+            for v, p in pairs:
+                if not p.warned:
+                    self._maybe_first_warning(p, v.missing_now(), t, v.track_id)
                     continue
-                w.seen_t = t
-                missing = p.missing_now()
+                if p.thanked:
+                    continue
+                missing = v.missing_now()
                 # Items still to be named: drop the ones put on meanwhile, then name the next ones.
-                w.pending = [i for i in w.pending if p.statuses.get(i) != OK]
-                if (w.pending and p.track_id == self.largest and t - w.said_t >= self.cfg.followup_s):
-                    batch = w.pending[: max(1, int(self.cfg.max_items))]
-                    w.pending = w.pending[len(batch):]
-                    w.items += batch
-                    w.said_t = t
-                    w.ok_since = None
-                    clips = self._clips(batch, w.notes)
-                    self.by_track[(p.track_id, tuple(clips))] = t
-                    self._say("warning", w.lang, clips, batch, p.track_id)
+                p.pending = [i for i in p.pending if v.statuses.get(i) != OK]
+                if p.pending and self._at_checkpoint(p) and t - p.said_t >= self.cfg.followup_s:
+                    batch = p.pending[: max(1, int(self.cfg.max_items))]
+                    p.pending = p.pending[len(batch):]
+                    p.items += batch
+                    p.said_t = t
+                    p.ok_since = None
+                    self._say("warning", p.lang, self._clips(batch, p.notes), batch, v.track_id)
+                    continue
+                # Optional reminder (off by default: each person is warned once).
+                again = [i for i in p.items if i in missing]
+                if (self.cfg.repeat_after_s > 0 and again and self._at_checkpoint(p)
+                        and t - p.said_t >= self.cfg.repeat_after_s):
+                    p.said_t = t
+                    p.ok_since = None
+                    self._say("warning", p.lang, self._clips(again[: max(1, int(self.cfg.max_items))], p.notes),
+                              again[: max(1, int(self.cfg.max_items))], v.track_id)
                     continue
                 # "Thank you, you are safe" only when every item named is on and nothing else is missing.
-                if not w.pending and not missing and all(p.statuses.get(i) == OK for i in w.items):
-                    if w.ok_since is None:
-                        w.ok_since = t
-                    if t - w.ok_since >= self.cfg.thank_after_s:
-                        w.thanked = True
-                        self._say("clear", w.lang, ["clear"], [], p.track_id)
+                if not p.pending and not missing and all(v.statuses.get(i) == OK for i in p.items):
+                    if p.ok_since is None:
+                        p.ok_since = t
+                    if t - p.ok_since >= self.cfg.thank_after_s:
+                        p.thanked = True
+                        self._say("clear", p.lang, ["clear"], [], v.track_id)
                 else:
-                    w.ok_since = None
-            for tid in [k for k, w in self.warned.items() if t - w.seen_t > 60]:
-                del self.warned[tid]
+                    p.ok_since = None
+            # Forget people gone longer than remember_s: if they come back, they are new.
+            for pid in [k for k, p in self.people.items() if t - p.seen_t > self.cfg.remember_s]:
+                for tid in self.people.pop(pid).tracks:
+                    self.track_pid.pop(tid, None)
+
+    def _at_checkpoint(self, p: _Person) -> bool:
+        return not self.cfg.largest_person_only or self.largest is None or p.pid == self.largest
+
+    def _maybe_first_warning(self, p: _Person, missing_now: list[str] | None, t: float,
+                             track_id: int) -> Utterance | None:
+        """Warn ``p`` for the items of their open violation that are still missing, if they are the
+        person at the checkpoint and the same sentence wasn't just said to someone else."""
+        if not p.due:
+            return None
+        if missing_now is not None:
+            p.due = [i for i in p.due if i in missing_now]  # put on while waiting: nothing to say
+            if not p.due:
+                return None
+        if not self._at_checkpoint(p):
+            return None
+        everything = self._ordered(p.due)
+        ordered = everything[: max(1, int(self.cfg.max_items))]
+        if not ordered:
+            return None
+        clips = self._clips(ordered, p.due_notes)
+        key = tuple(clips)
+        if t - self.by_message.get(key, -1e9) < self.cfg.message_cooldown_s:
+            return None  # said to someone a moment ago; this person hears it once that has passed
+        self.by_message[key] = t
+        p.warned, p.lang, p.said_t = True, self._next_language(), t
+        p.items, p.pending, p.notes = ordered, everything[len(ordered):], dict(p.due_notes)
+        p.due, p.due_notes = [], {}
+        return self._say("warning", p.lang, clips, ordered, track_id)
 
     def on_violation(self, track_id: int, items: list[str], notes: dict[str, str], t: float) -> Utterance | None:
-        """A violation just opened for ``track_id``. Returns what was said, or None."""
+        """A violation opened for ``track_id``. Returns what was said, or None (not the person at
+        the checkpoint yet, already warned, or waiting for a moment: see observe)."""
         with self._lock:
-            if self.cfg.largest_person_only and self.largest is not None and track_id != self.largest:
+            p = self._pid(track_id)
+            if p is None:  # observe() wasn't told about this track (tests, or a skipped frame)
+                p = _Person(pid=self._next_pid, seen_t=t, tracks={track_id})
+                self._next_pid += 1
+                self.people[p.pid] = p
+                self.track_pid[track_id] = p.pid
+            if p.warned:
+                # Already warned (maybe under another track number): only items never named yet are
+                # added, for the follow-up sentence. Nothing is said twice.
+                if not p.thanked:
+                    new = [i for i in self._ordered(items) if i not in p.items and i not in p.pending]
+                    p.pending = self._ordered(p.pending + new)
+                    p.notes.update(notes)
                 return None
-            everything = self._ordered(items)
-            ordered = everything[: max(1, int(self.cfg.max_items))]
-            if not ordered:
-                return None
-            clips = self._clips(ordered, notes)
-            key = tuple(clips)
-            if t - self.by_track.get((track_id, key), -1e9) < self.cfg.track_cooldown_s:
-                return None
-            if t - self.by_message.get(key, -1e9) < self.cfg.message_cooldown_s:
-                return None
-            self.by_track[(track_id, key)] = t
-            self.by_message[key] = t
-            lang = self._next_language()
-            self.warned[track_id] = _Warned(items=ordered, lang=lang, seen_t=t, said_t=t,
-                                            pending=everything[len(ordered):], notes=dict(notes))
-            return self._say("warning", lang, clips, ordered, track_id)
+            p.due = self._ordered(list(dict.fromkeys(p.due + list(items))))
+            p.due_notes.update(notes)
+            return self._maybe_first_warning(p, None, t, track_id)
 
     def on_items_added(self, track_id: int, items: list[str], notes: dict[str, str], t: float) -> Utterance | None:
         """An open violation found more missing items. A warned person hears them in a follow-up
         sentence (see observe); someone not warned yet gets a first warning now."""
         with self._lock:
-            w = self.warned.get(track_id)
-            if w is not None and not w.thanked:
-                new = [i for i in self._ordered(items) if i not in w.items and i not in w.pending]
-                w.pending = self._ordered(w.pending + new)
-                w.notes.update(notes)
-                w.ok_since = None
+            p = self._pid(track_id)
+            if p is not None and p.warned:
+                if not p.thanked:
+                    new = [i for i in self._ordered(items) if i not in p.items and i not in p.pending]
+                    p.pending = self._ordered(p.pending + new)
+                    p.notes.update(notes)
+                    p.ok_since = None
                 return None
         return self.on_violation(track_id, items, notes, t)
 
@@ -251,6 +394,14 @@ class Announcer:
                 clips.append("glasses")
             clips.append(i)
         return clips
+
+
+def _iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
 
 
 # -- playback ---------------------------------------------------------------------------------

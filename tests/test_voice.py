@@ -61,24 +61,13 @@ def test_ordinary_glasses_get_their_own_sentence():
     assert u.text.startswith("Ordinary glasses are not safety goggles.")
 
 
-def test_cooldowns_stop_repeats():
-    a, said = announcer(language="en", track_cooldown_s=20, message_cooldown_s=6)
-    assert a.on_violation(1, ["helmet"], {}, 0.0)
-    assert a.on_violation(2, ["helmet"], {}, 3.0) is None  # same sentence to anyone within 6 s
-    assert a.on_violation(2, ["helmet"], {}, 7.0)
-    assert a.on_violation(1, ["helmet"], {}, 15.0) is None  # same person within 20 s
-    assert a.on_violation(1, ["vest"], {}, 15.0)  # a different warning is fine
-    assert a.on_violation(1, ["helmet"], {}, 21.0)
-    assert len(said) == 4
-
-
 def test_languages_take_turns_and_can_be_fixed():
-    a, _ = announcer(message_cooldown_s=0, track_cooldown_s=0)
-    langs = [a.on_violation(1, ["helmet"], {}, float(t)).lang for t in range(4)]
+    a, _ = announcer(message_cooldown_s=0)
+    langs = [a.on_violation(tid, ["helmet"], {}, float(tid)).lang for tid in range(1, 5)]  # four visitors
     assert langs == ["gu", "hi", "en", "gu"]
-    assert a.on_violation(1, ["vest"], {}, 9.0).text == PHRASES["hi"]["vest"]
+    assert a.on_violation(5, ["vest"], {}, 9.0).text == PHRASES["hi"]["vest"]
     a.set_language("hi")
-    u = a.on_violation(1, ["helmet"], {}, 10.0)
+    u = a.on_violation(6, ["helmet"], {}, 10.0)
     assert u.lang == "hi" and u.text_en == "Please wear your helmet."
     with pytest.raises(ValueError):
         a.set_language("fr")

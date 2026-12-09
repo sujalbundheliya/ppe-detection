@@ -116,8 +116,14 @@ voice:
   largest_person_only: true  # only speak to the person nearest the camera
   max_items: 2           # name at most this many missing items in one warning
   priority: [helmet, vest, goggles, gloves]
-  track_cooldown_s: 20   # same warning to the same person at most this often
-  message_cooldown_s: 6  # same warning to anyone at most this often
+  # Each person is warned once, and thanked at most once, while they stay in view; a new person
+  # gets their own warning. Someone not seen for remember_s is forgotten (new if they come back).
+  remember_s: 6
+  # A new tracker number on someone who looks like (clothes colours) a person lost a moment ago
+  # is the same person, so a tracker hiccup doesn't repeat the warning. 0..1, higher = stricter.
+  same_person_similarity: 0.75
+  repeat_after_s: 0      # remind a warned person who still isn't wearing it after this long (0 = never)
+  message_cooldown_s: 3  # a new person hears the sentence the last person heard after this long
   followup_s: 6          # items beyond max_items are named in a second sentence after this long
   thank_after_s: 1.5    # "thank you" once a warned person wears what was missing this long
   gap_s: 0.5             # silence after each sentence

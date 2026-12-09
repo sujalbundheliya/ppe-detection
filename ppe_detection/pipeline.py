@@ -74,7 +74,7 @@ class Pipeline:
         on_open: Callable[[ViolationEvent], None] | None = None,
         on_close: Callable[[ViolationEvent], None] | None = None,
         required: list[str] | None = None,
-        on_people: Callable[[float, list[tuple[PersonObs, int]]], None] | None = None,
+        on_people: Callable[[float, list[tuple[PersonObs, int]], np.ndarray], None] | None = None,
         on_update: Callable[[ViolationEvent, list[str]], None] | None = None,
     ):
         self.cfg = cfg
@@ -177,7 +177,7 @@ class Pipeline:
 
         if self.on_people is not None:
             try:
-                self.on_people(t, people)
+                self.on_people(t, people, frame)
             except Exception:  # noqa: BLE001 - a listener must never stop the analysis
                 log.exception("on_people listener failed")
         self.violations.update(t, frame_index, observations, frame=frame, annotate=render)

@@ -23,6 +23,6 @@ voice:
   language: rotate       # Gujarati, then Hindi, then English
   largest_person_only: true
   max_items: 2
-  track_cooldown_s: 15
-  message_cooldown_s: 5
+  remember_s: 6          # one warning per visitor; someone gone 6 s is a new visitor
+  message_cooldown_s: 3
   thank_after_s: 1.0

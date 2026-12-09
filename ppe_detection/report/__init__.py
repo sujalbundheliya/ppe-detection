@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,14 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from ..classes import ITEM_LABELS
 
 TEMPLATES = Path(__file__).parent / "templates"
+LOGO = Path(__file__).resolve().parents[1] / "server" / "static" / "logo.png"  # the Navisafe shield
+
+
+def logo_data_uri() -> str | None:
+    """The logo inside the HTML report itself, so the report still shows it when copied elsewhere."""
+    if not LOGO.is_file():
+        return None
+    return "data:image/png;base64," + base64.b64encode(LOGO.read_bytes()).decode("ascii")
 
 
 def _rel(path: str | None, base: Path) -> str | None:
@@ -48,7 +57,7 @@ def write_reports(result) -> None:
     result.report_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=select_autoescape(["html"]))
-    html = env.get_template("report.html.j2").render(s=result.summary, rows=rows)
+    html = env.get_template("report.html.j2").render(s=result.summary, rows=rows, logo=logo_data_uri())
     result.report_html = out / "report.html"
     result.report_html.write_text(html, encoding="utf-8")
 
