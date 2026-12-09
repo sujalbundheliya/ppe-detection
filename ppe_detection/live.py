@@ -21,7 +21,7 @@ from .config import Config
 from .association import PersonObs
 from .pipeline import Pipeline
 from .violations import ViolationEvent
-from .voice import PersonView, VoiceAlerts
+from .voice import PersonView, VoiceAlerts, appearance
 
 log = logging.getLogger(__name__)
 
@@ -457,14 +457,16 @@ class LiveMonitor:
             f.write(json.dumps({"event": kind, "logged_at": datetime.now().isoformat(timespec="seconds"),
                                 **rec}, ensure_ascii=False) + "\n")
 
-    def _on_people(self, t: float, people: list[tuple[PersonObs, int]]) -> None:
+    def _on_people(self, t: float, people: list[tuple[PersonObs, int]], frame: np.ndarray | None = None) -> None:
         absent = self.cfg.ppe.absent_counts_as_missing
+        speak = self.voice.enabled  # the colour fingerprint is only needed to recognise people for the voice
         views = []
         for p, tid in people:
             x1, y1, x2, y2 = (float(v) for v in p.box)
+            look = appearance(frame, p.box) if speak and frame is not None and p.judged and tid >= 0 else None
             views.append(PersonView(track_id=tid, area=max(0.0, x2 - x1) * max(0.0, y2 - y1),
                                     statuses={k: v.status for k, v in p.items.items()}, judged=p.judged,
-                                    missing=p.missing(absent)))
+                                    missing=p.missing(absent), box=(x1, y1, x2, y2), look=look))
         # The person nearest the camera, item by item, for the checklist on the TV.
         judged = [(v, p) for v, (p, _) in zip(views, people) if v.judged and v.track_id >= 0]
         focus = None
@@ -545,7 +547,7 @@ def run_window(cfg: Config, show: bool = True) -> int:
                 jpg = mon.latest_jpeg()
                 if jpg:
                     img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
-                    cv2.imshow("VZON.AI PPE detection", img)
+                    cv2.imshow("VZON.AI - PPE Safety Monitor", img)
                 if cv2.waitKey(30) & 0xFF == ord("q"):
                     break
             else:

@@ -24,6 +24,7 @@ def test_video_produces_report_with_evidence(tmp_path, fake_detector):
     html = r.report_html.read_text()
     assert "V-0001" in html and "No helmet" in html and "annotated.mp4" in html
     assert r.report_pdf.read_bytes().startswith(b"%PDF")
+    assert "VZON<span>.AI</span>" in html and 'src="data:image/png;base64,' in html  # logo inside the file
 
 
 def test_compliant_video_has_no_violations(tmp_path):

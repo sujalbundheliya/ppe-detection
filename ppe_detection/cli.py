@@ -131,7 +131,7 @@ def _voice_args(p: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ppe_detection", description="VZON.AI PPE detection for live and recorded video (powered by Navisafe)")
+    p = argparse.ArgumentParser(prog="ppe_detection", description="VZON.AI PPE Safety Monitor: PPE checks on live and recorded video")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
 

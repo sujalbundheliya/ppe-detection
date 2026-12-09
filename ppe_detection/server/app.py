@@ -73,7 +73,7 @@ def create_app(cfg: Config, detector=None) -> FastAPI:
             state["monitor"].stop()
         executor.shutdown(wait=False, cancel_futures=True)
 
-    app = FastAPI(title="VZON.AI PPE detection", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="VZON.AI PPE Safety Monitor", version="0.1.0", lifespan=lifespan)
     @app.middleware("http")
     async def no_stale_ui(request, call_next):
         # Pages and their CSS/JS change with the code: make browsers revalidate (a cheap 304)

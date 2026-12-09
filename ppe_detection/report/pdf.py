@@ -44,7 +44,17 @@ def write_pdf(path: Path, s: dict, rows: list[dict], base: Path) -> None:
     W = A4[0] - 28 * mm
     P = lambda t, style=small: Paragraph(escape(str(t)), style)  # noqa: E731
 
-    story = [Paragraph("VZON.AI · PPE violation report", st["Title"])]
+    title = Paragraph("VZON.AI · PPE violation report", st["Title"].clone("brandTitle", alignment=0))
+    from . import LOGO
+
+    if LOGO.is_file():
+        logo = _img(LOGO, 16 * mm, 18 * mm)
+        head = Table([[logo, [title, Paragraph("PPE Safety Monitor · Powered by Navisafe", st["Normal"])]]],
+                     colWidths=[20 * mm, W - 20 * mm])
+        head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        story = [head]
+    else:
+        story = [title]
     sub = f"{s['source']} · {s['duration']} · processed {s['processed_at']}"
     if s.get("recording_start"):
         sub += f" · recording started {s['recording_start']}"

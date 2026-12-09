@@ -9,7 +9,10 @@
   @media (prefers-color-scheme: dark) { :root { --fg:#e8ebee; --muted:#9aa4ae; --line:#333b44; --bg:#14181c; --card:#1c2227; } }
   body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); margin: 0; padding: 24px 16px; }
   main { max-width: 1100px; margin: 0 auto; }
-  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h1 { font-size: 1.5rem; margin: 0 0 2px; }
+  h1 span { color: #1f9d55; }
+  .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+  .brand img { height: 52px; }
   .muted { color: var(--muted); }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 20px 0; }
   .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
@@ -25,7 +28,7 @@
 </style>
 </head>
 <body><main>
-<h1>VZON.AI · PPE violation report</h1>
+<div class="brand">{% if logo %}<img src="{{ logo }}" alt="Navisafe">{% endif %}<div><h1>VZON<span>.AI</span> · PPE violation report</h1><div class="muted">PPE Safety Monitor · Powered by Navisafe</div></div></div>
 <div class="muted">{{ s.source }} · {{ s.duration }} · processed {{ s.processed_at }}{% if s.recording_start %} · recording started {{ s.recording_start }}{% endif %}</div>
 
 <div class="kpis">

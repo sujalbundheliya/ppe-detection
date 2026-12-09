@@ -129,8 +129,16 @@ class VoiceConfig:
     largest_person_only: bool = True  # only speak to the person nearest the camera
     max_items: int = 2  # name at most this many items in one warning
     priority: list[str] = field(default_factory=lambda: ["helmet", "vest", "goggles", "gloves"])
-    track_cooldown_s: float = 20.0  # don't repeat the same warning to the same person sooner
-    message_cooldown_s: float = 6.0  # don't repeat the same warning to anyone sooner
+    # Each person is warned once (and thanked at most once) while they stay in view. A person
+    # who leaves and isn't seen for remember_s is forgotten: if they come back, they are new.
+    remember_s: float = 6.0
+    # A new track that looks this much like someone the tracker lost a moment ago (colours of
+    # clothes, 0..1) is taken to be them, so a tracker number change doesn't repeat the warning.
+    # Higher: fewer mix-ups between visitors in similar clothes, more repeats after a number change.
+    same_person_similarity: float = 0.75
+    repeat_after_s: float = 0.0  # remind a warned person still missing it after this long; 0 = never
+    message_cooldown_s: float = 3.0  # a new person hears the sentence someone just heard after this long
+    track_cooldown_s: float | None = None  # no longer used (replaced by one warning per person)
     # Items beyond max_items are said in a follow-up sentence this long after the previous one,
     # while the person is still missing them (so all four get named, two at a time).
     followup_s: float = 6.0

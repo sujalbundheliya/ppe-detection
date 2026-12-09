@@ -1,7 +1,7 @@
 .\.venv\Scripts\Activate.ps1
 python -m ppe_detection serve
 
-# VZON.AI PPE detection
+# VZON.AI PPE Safety Monitor
 
 *Powered by Navisafe.*
 
@@ -109,7 +109,7 @@ python -m ppe_detection live --source 0 --voice --voice-lang gu            # or 
 
 Sound plays on the computer's default output, so set the TV (HDMI) or a USB speaker as the default playback device. On Windows nothing else is needed. On Linux it uses `paplay`, `aplay` or `ffplay`.
 
-**Who it speaks to, and how often.** Only the largest person in view (nearest the camera) is spoken to, so a crowd behind the visitor doesn't set it off. A warning names at most two items, helmet first, then vest, goggles and gloves; any others still missing follow in a second sentence 6 s later, and "Thank you, you are safe" comes only once nothing is missing. Ordinary glasses get "Ordinary glasses are not safety goggles" first. The same warning isn't repeated to the same person within 20 s (15 s at the booth), or to anyone within 6 s. A new sentence replaces one that is still waiting, so the voice never falls behind the picture. All of this is under `voice:` in `configs/default.yaml`.
+**Who it speaks to, and how often.** Only the largest person in view (nearest the camera) is spoken to, so a crowd behind the visitor doesn't set it off. A warning names at most two items, helmet first, then vest, goggles and gloves; any others still missing follow in a second sentence 6 s later, and "Thank you, you are safe" comes only once nothing is missing. Ordinary glasses get "Ordinary glasses are not safety goggles" first. Each person is warned once and thanked at most once, however long they stay in view, and the next person who walks up gets their own warning. If the tracker loses someone and gives them a new number (they turned round, someone walked past), a new track that looks like them (clothes colours, size) within 6 s is taken to be the same person, so the warning isn't repeated. Someone gone for more than 6 s is new when they come back (`voice.remember_s`; `voice.same_person_similarity` sets how alike counts as the same person; `voice.repeat_after_s` turns on reminders). A new sentence replaces one that is still waiting, so the voice never falls behind the picture. All of this is under `voice:` in `configs/default.yaml`.
 
 **Camera speaker (optional, untested).** The Trueview T18161S has a speaker for two-way talk, but its makers document no way for other software to play sound on it. If the camera accepts audio over RTSP (an ONVIF "backchannel"), [go2rtc](https://github.com/AlexxIT/go2rtc) can pass the clips to it: see `configs/go2rtc.example.yaml`, then set `voice.camera_speaker: true` and `voice.go2rtc_url: http://127.0.0.1:1984`. The PC speaker still plays as well. If go2rtc's page shows no "send" audio track for the camera, it can't be done this way, and the TV speaker is the way to go.
 
