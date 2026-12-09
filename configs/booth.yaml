@@ -7,6 +7,11 @@ live:
   camera_name: "Safety checkpoint"
   sample_fps: 12
 
+ppe:
+  # The booth camera is close: arms, hands and shoulders reach the lens and heads leave the top
+  # of the picture. Only judge people whose head is in view.
+  require_head: true
+
 violations:
   min_duration_s: 1.0    # visitors stand still for a few seconds; react faster than on a site
   gap_tolerance_s: 0.7

@@ -53,6 +53,11 @@ ppe:
     weights: clip-b32
   min_person_height: 100         # pixels; smaller (distant) people are drawn but not judged.
                                  # 60 -> 100 cut false helmet/vest alerts by about a third.
+  # Judge a person only when a head, face, helmet or eyewear box is on them, so arms and hands
+  # near the lens and heads cut off by the frame edge aren't logged. Turn on for close cameras.
+  require_head: false
+  # A bare-hand box overlapping a gloves box this much (share of the hand) counts as gloved.
+  gloved_hand_overlap: 0.3
   # A "NO-Hardhat"-style box with no person around it gets a person box built around it,
   # so close-up shots where the person detector misses still produce violations.
   orphan_negatives_as_people: true

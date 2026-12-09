@@ -54,6 +54,13 @@ class PPEConfig:
     # goggles just because their eyes aren't visible.
     require_visible: list[str] = field(default_factory=lambda: ["gloves", "goggles"])
     min_person_height: int = 100
+    # Judge a person only when their head is in view (a head, face, helmet or eyewear box on
+    # them). Stops arms, hands and shoulders close to the lens being logged as workers, and a
+    # head cut off by the top of the frame being logged as "no helmet". Best for close cameras.
+    require_head: bool = False
+    # A bare-hand box that overlaps a gloves box this much (share of the hand box) is a gloved
+    # hand: SH17 often fires both on one glove. 0 = off.
+    gloved_hand_overlap: float = 0.3
     orphan_negatives_as_people: bool = True
     # Two person boxes that overlap this much (share of the smaller box) are one person; without
     # this a close-up face and the whole body become two workers with two violations. 0 = off.

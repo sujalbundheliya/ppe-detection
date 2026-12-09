@@ -89,6 +89,17 @@ def _fits(person: np.ndarray, ppe: np.ndarray, item: str) -> float:
     return inter / area + 1e-3 / (1.0 + pw * ph / 1e4)
 
 
+# Items worn on the head: any of these (or a head/face part) on a person shows their head is in view.
+HEAD_ITEMS = {"helmet", "goggles", "mask", "ear_protection"}
+
+
+def _covered(a: np.ndarray, b: np.ndarray) -> float:
+    """Share of box ``a`` that lies inside box ``b``."""
+    inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = (a[2] - a[0]) * (a[3] - a[1])
+    return inter / area if area > 0 else 0.0
+
+
 def merge_people(persons: list[PersonObs], overlap: float) -> list[PersonObs]:
     """Merge person boxes that are really one person: a box that lies mostly (``overlap`` of its
     area) inside another. The merged box is their union, with the higher confidence."""
@@ -139,10 +150,13 @@ def associate(
     ppe: list[tuple[np.ndarray, float, str, str]] = []  # box, conf, role, item
     notes: dict[int, tuple[str, float]] = {}  # index in ppe -> (note, eyewear score)
 
+    heads: list[np.ndarray] = []  # anything that shows a head is in view
     for box, c, cid in zip(xyxy, conf, class_id):
         role = class_map.roles.get(int(cid))
         if role is None:
             continue
+        if role.item in HEAD_ITEMS and role.role != PERSON and c >= th.positive:
+            heads.append(np.asarray(box, float))
         if role.role == PERSON:
             if c >= th.person:
                 persons.append(PersonObs(box=np.asarray(box, float), conf=float(c)))
@@ -154,6 +168,13 @@ def associate(
             ppe.append((np.asarray(box, float), float(c), PART, role.item))
 
     persons = merge_people(persons, float(getattr(cfg, "merge_person_overlap", 0.0) or 0.0))
+
+    # A bare-hand box on top of a gloves box is a gloved hand (SH17 often fires both).
+    overlap = float(getattr(cfg, "gloved_hand_overlap", 0.0) or 0.0)
+    if overlap > 0 and "gloves" in required:
+        gloves = [b for b, _, k, it in ppe if k == POSITIVE and it == "gloves"]
+        ppe = [e for e in ppe if not (e[2] == NEGATIVE and e[3] == "gloves"
+                                      and any(_covered(e[0], g) >= overlap for g in gloves))]
 
     if eyewear is not None and frame is not None and "goggles" in required:
         idx = [i for i, (_, _, k, it) in enumerate(ppe) if k == POSITIVE and it == "goggles"]
@@ -205,6 +226,9 @@ def associate(
             p.judged, p.skip_reason = False, "unsure"
         elif in_zone(p.box, getattr(cfg, "ignore_zones", None) or [], frame_shape):
             p.judged, p.skip_reason = False, "ignored area"
+        elif (getattr(cfg, "require_head", False)
+              and not any(_fits(p.box, h, "helmet") > 0 for h in heads)):
+            p.judged, p.skip_reason = False, "no head in view"
         for item in required:
             pos = max((c for c, k, i in hits if i == item and k == POSITIVE), default=0.0)
             neg = max((c for c, k, i in hits if i == item and k == NEGATIVE), default=0.0)
